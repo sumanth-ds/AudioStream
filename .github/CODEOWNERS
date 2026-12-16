@@ -1,0 +1,9 @@
+# Code Ownership & Review Governance
+* @sumanth-ds
+
+/.github/ @sumanth-ds
+/.github/workflows/ @sumanth-ds
+/backend/ @sumanth-ds
+/frontend/ @sumanth-ds
+/mobile/ @sumanth-ds
+/docs/ @sumanth-ds
