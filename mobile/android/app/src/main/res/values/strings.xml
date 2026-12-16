@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">AudioStream</string>
+    <string name="accessibility_service_description">Detects active text inputs across apps to automatically show the AudioStream floating dictation orb and insert your transcribed or translated speech.</string>
+</resources>

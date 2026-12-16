@@ -1,0 +1,17 @@
+export const COLORS = {
+  bgCanvas: "#06070a",
+  phoneBg: "#0f1115",
+  bgSurface: "rgba(24, 27, 34, 0.66)",
+  bgElevated: "rgba(255, 255, 255, 0.07)",
+  borderHairline: "rgba(255, 255, 255, 0.13)",
+  borderTopSheen: "rgba(255, 255, 255, 0.24)",
+  borderFocus: "rgba(138, 180, 248, 0.7)",
+  textPrimary: "#f1f3f4",
+  textMuted: "#9aa0a6",
+  accentIndigo: "#8ab4f8",
+  accentIndigoDeep: "#4f46e5",
+  accentCyan: "#22d3ee",
+  accentEmerald: "#34d399",
+  accentRose: "#f87171",
+  accentAmber: "#fbbf24",
+};
