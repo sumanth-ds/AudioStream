@@ -9,6 +9,10 @@ data class DictationConfig(
     val transcriptionModel: String = "gpt-4o-transcribe",
     val inputLanguage: String = "auto",
     val targetLanguage: String = "English",
+    val sttEngine: String = "online",
+    val offlineModelId: String = "en",
+    val offlineThreads: Int = 4,
+    val offlineVadSilenceMs: Int = 300,
 )
 
 object AudioStreamState {
@@ -34,6 +38,10 @@ object AudioStreamState {
             putString("transcriptionModel", config.transcriptionModel.ifBlank { "gpt-4o-transcribe" })
             putString("inputLanguage", config.inputLanguage.ifBlank { "auto" })
             putString("targetLanguage", config.targetLanguage.ifBlank { "English" })
+            putString("sttEngine", if (config.sttEngine == "offline") "offline" else "online")
+            putString("offlineModelId", config.offlineModelId.ifBlank { "en" })
+            putInt("offlineThreads", config.offlineThreads.coerceIn(1, 8))
+            putInt("offlineVadSilenceMs", config.offlineVadSilenceMs.coerceIn(200, 1500))
             apply()
         }
     }
@@ -47,6 +55,10 @@ object AudioStreamState {
             transcriptionModel = prefs.getString("transcriptionModel", "gpt-4o-transcribe") ?: "gpt-4o-transcribe",
             inputLanguage = prefs.getString("inputLanguage", "auto") ?: "auto",
             targetLanguage = prefs.getString("targetLanguage", "English") ?: "English",
+            sttEngine = prefs.getString("sttEngine", "online") ?: "online",
+            offlineModelId = prefs.getString("offlineModelId", "en") ?: "en",
+            offlineThreads = prefs.getInt("offlineThreads", 4).coerceIn(1, 8),
+            offlineVadSilenceMs = prefs.getInt("offlineVadSilenceMs", 300).coerceIn(200, 1500),
         )
     }
 }

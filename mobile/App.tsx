@@ -21,9 +21,11 @@ import {
   AudioStreamBridge,
   audioStreamEvents,
   ConnectionStatus,
+  OfflineModelInfo,
   PermissionStatus,
   RawEventLog,
   SessionMode,
+  SttEngine,
   TranscriptItem,
 } from "./src/native/AudioStreamBridge";
 import { COLORS } from "./src/theme";
@@ -38,6 +40,16 @@ function AudioStreamApp() {
     useState("gpt-4o-transcribe");
   const [inputLanguage, setInputLanguage] = useState("auto");
   const [targetLanguage, setTargetLanguage] = useState("English");
+  const [sttEngine, setSttEngine] = useState<SttEngine>("online");
+  const [offlineModelId, setOfflineModelId] = useState("en");
+  const [offlineThreads, setOfflineThreads] = useState(4);
+  const [offlineVadSilenceMs, setOfflineVadSilenceMs] = useState(300);
+  const [offlineModels, setOfflineModels] = useState<OfflineModelInfo[]>([]);
+  const [downloadingModelId, setDownloadingModelId] = useState<string | null>(
+    null
+  );
+  const [downloadProgress, setDownloadProgress] = useState(0);
+  const [downloadStatusText, setDownloadStatusText] = useState("");
   const [showSettings, setShowSettings] = useState(false);
 
   const [status, setStatus] = useState<ConnectionStatus>("disconnected");
@@ -61,6 +73,11 @@ function AudioStreamApp() {
     setPermissionsLoaded(true);
   }, []);
 
+  const refreshOfflineModels = useCallback(async () => {
+    const models = await AudioStreamBridge.getOfflineModels();
+    setOfflineModels(models);
+  }, []);
+
   useEffect(() => {
     void AudioStreamBridge.loadConfig().then((cfg) => {
       setToken(cfg.token);
@@ -69,8 +86,13 @@ function AudioStreamApp() {
       setTranscriptionModel(cfg.transcriptionModel);
       setInputLanguage(cfg.inputLanguage);
       setTargetLanguage(cfg.targetLanguage);
+      setSttEngine(cfg.sttEngine ?? "online");
+      setOfflineModelId(cfg.offlineModelId ?? "en");
+      setOfflineThreads(cfg.offlineThreads ?? 4);
+      setOfflineVadSilenceMs(cfg.offlineVadSilenceMs ?? 450);
     });
     void refreshPermissions();
+    void refreshOfflineModels();
 
     const subApp = AppState.addEventListener("change", (state) => {
       if (state === "active") {
@@ -118,6 +140,7 @@ function AudioStreamApp() {
           text: string;
           role: "user" | "assistant";
           isFinal: boolean;
+          replace?: boolean;
         };
         setTranscripts((prev) => {
           const last = prev[prev.length - 1];
@@ -125,7 +148,7 @@ function AudioStreamApp() {
             if (last && last.role === ev.role && !last.isFinal) {
               return [
                 ...prev.slice(0, -1),
-                { ...last, text: last.text + ev.text },
+                { ...last, text: ev.replace ? ev.text : last.text + ev.text },
               ];
             }
             return [
@@ -179,6 +202,20 @@ function AudioStreamApp() {
       }
     );
 
+    const subModelProgress = audioStreamEvents?.addListener(
+      "AudioStreamModelProgress",
+      (rawEv: unknown) => {
+        const ev = rawEv as {
+          modelId: string;
+          progress: number;
+          status: string;
+        };
+        setDownloadingModelId(ev.modelId);
+        setDownloadProgress(ev.progress);
+        setDownloadStatusText(ev.status);
+      }
+    );
+
     return () => {
       subApp.remove();
       subStatus?.remove();
@@ -186,8 +223,9 @@ function AudioStreamApp() {
       subSpeech?.remove();
       subTranscript?.remove();
       subWs?.remove();
+      subModelProgress?.remove();
     };
-  }, [refreshPermissions]);
+  }, [refreshPermissions, refreshOfflineModels]);
 
   const persistConfig = useCallback(
     (overrides?: Partial<{
@@ -197,6 +235,10 @@ function AudioStreamApp() {
       transcriptionModel: string;
       inputLanguage: string;
       targetLanguage: string;
+      sttEngine: SttEngine;
+      offlineModelId: string;
+      offlineThreads: number;
+      offlineVadSilenceMs: number;
     }>) => {
       AudioStreamBridge.saveConfig({
         token: overrides?.token ?? token,
@@ -206,13 +248,65 @@ function AudioStreamApp() {
         inputLanguage: overrides?.inputLanguage ?? inputLanguage,
         targetLanguage:
           (overrides?.targetLanguage ?? targetLanguage).trim() || "English",
+        sttEngine: overrides?.sttEngine ?? sttEngine,
+        offlineModelId: overrides?.offlineModelId ?? offlineModelId,
+        offlineThreads: overrides?.offlineThreads ?? offlineThreads,
+        offlineVadSilenceMs:
+          overrides?.offlineVadSilenceMs ?? offlineVadSilenceMs,
       });
     },
-    [token, model, mode, transcriptionModel, inputLanguage, targetLanguage]
+    [
+      token,
+      model,
+      mode,
+      transcriptionModel,
+      inputLanguage,
+      targetLanguage,
+      sttEngine,
+      offlineModelId,
+      offlineThreads,
+      offlineVadSilenceMs,
+    ]
+  );
+
+  const handleDownloadModel = useCallback(
+    async (modelId: string) => {
+      setErrorMessage(null);
+      setDownloadingModelId(modelId);
+      setDownloadProgress(0);
+      setDownloadStatusText("Starting download...");
+      try {
+        await AudioStreamBridge.downloadOfflineModel(modelId);
+        await refreshOfflineModels();
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Failed to download model";
+        setErrorMessage(msg);
+      } finally {
+        setDownloadingModelId(null);
+        setDownloadProgress(0);
+        setDownloadStatusText("");
+      }
+    },
+    [refreshOfflineModels]
+  );
+
+  const handleDeleteModel = useCallback(
+    async (modelId: string) => {
+      await AudioStreamBridge.deleteOfflineModel(modelId);
+      await refreshOfflineModels();
+    },
+    [refreshOfflineModels]
   );
 
   const handleConnect = () => {
-    if (!token.trim()) {
+    if (sttEngine === "offline") {
+      const selected = offlineModels.find((m) => m.id === offlineModelId);
+      if (selected && !selected.isDownloaded) {
+        setShowSettings(true);
+        return;
+      }
+    } else if (!token.trim()) {
       setShowSettings(true);
       return;
     }
@@ -313,7 +407,11 @@ function AudioStreamApp() {
             onPress={handleConnect}
           >
             <Text style={styles.btnText}>
-              {token.trim() ? "Connect & Start Mic" : "Configure JWT"}
+              {sttEngine === "offline"
+                ? "Start Offline Mic"
+                : token.trim()
+                ? "Connect & Start Mic"
+                : "Configure JWT"}
             </Text>
           </Pressable>
         )}
@@ -331,23 +429,47 @@ function AudioStreamApp() {
           <Text style={styles.btnText}>{isMuted ? "Unmute" : "Mute"}</Text>
         </Pressable>
 
-        {token.trim().length > 0 && (
-          <Pressable
-            style={[
-              styles.settingsBtn,
-              showSettings && styles.settingsBtnActive,
-            ]}
-            onPress={() => setShowSettings((v) => !v)}
-          >
-            <Text style={styles.settingsBtnText}>⚙</Text>
-          </Pressable>
-        )}
+        <Pressable
+          style={[
+            styles.settingsBtn,
+            showSettings && styles.settingsBtnActive,
+          ]}
+          onPress={() => setShowSettings((v) => !v)}
+        >
+          <Text style={styles.settingsBtnText}>⚙</Text>
+        </Pressable>
       </View>
 
       {/* Settings Sheet */}
       <SettingsModal
         visible={showSettings}
         onClose={() => setShowSettings(false)}
+        sttEngine={sttEngine}
+        onSttEngineChange={(v) => {
+          setSttEngine(v);
+          persistConfig({ sttEngine: v });
+        }}
+        offlineModelId={offlineModelId}
+        onOfflineModelIdChange={(v) => {
+          setOfflineModelId(v);
+          persistConfig({ offlineModelId: v });
+        }}
+        offlineThreads={offlineThreads}
+        onOfflineThreadsChange={(v) => {
+          setOfflineThreads(v);
+          persistConfig({ offlineThreads: v });
+        }}
+        offlineVadSilenceMs={offlineVadSilenceMs}
+        onOfflineVadSilenceMsChange={(v) => {
+          setOfflineVadSilenceMs(v);
+          persistConfig({ offlineVadSilenceMs: v });
+        }}
+        offlineModels={offlineModels}
+        downloadingModelId={downloadingModelId}
+        downloadProgress={downloadProgress}
+        downloadStatusText={downloadStatusText}
+        onDownloadModel={(id) => void handleDownloadModel(id)}
+        onDeleteModel={(id) => void handleDeleteModel(id)}
         token={token}
         onTokenChange={(v) => {
           setToken(v);

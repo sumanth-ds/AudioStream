@@ -6,11 +6,22 @@ import {
 } from "react-native";
 
 export type SessionMode = "transcription" | "translate" | "assistant";
+export type SttEngine = "online" | "offline";
 export type ConnectionStatus =
   | "disconnected"
   | "connecting"
   | "connected"
   | "error";
+
+export interface OfflineModelInfo {
+  id: string;
+  name: string;
+  language: string;
+  type: "nemo_ctc" | "whisper";
+  approxSizeMb: number;
+  isDownloaded: boolean;
+  downloadedSizeMb: number;
+}
 
 export interface DictationConfig {
   token: string;
@@ -19,6 +30,10 @@ export interface DictationConfig {
   transcriptionModel: string;
   inputLanguage: string;
   targetLanguage: string;
+  sttEngine: SttEngine;
+  offlineModelId: string;
+  offlineThreads: number;
+  offlineVadSilenceMs: number;
 }
 
 export interface PermissionStatus {
@@ -54,6 +69,9 @@ interface NativeAudioStreamInterface {
   stopDictation(): void;
   setMuted(muted: boolean): void;
   copyToClipboard(text: string): void;
+  getOfflineModels(): Promise<OfflineModelInfo[]>;
+  downloadOfflineModel(modelId: string): Promise<boolean>;
+  deleteOfflineModel(modelId: string): Promise<boolean>;
 }
 
 const NativeBridge = NativeModules.AudioStreamNative as
@@ -95,6 +113,10 @@ export const AudioStreamBridge = {
         transcriptionModel: "gpt-4o-transcribe",
         inputLanguage: "auto",
         targetLanguage: "English",
+        sttEngine: "online",
+        offlineModelId: "en",
+        offlineThreads: 4,
+        offlineVadSilenceMs: 300,
       };
     }
     return NativeBridge.loadConfig();
@@ -133,5 +155,17 @@ export const AudioStreamBridge = {
   },
   copyToClipboard(text: string) {
     NativeBridge?.copyToClipboard(text);
+  },
+  async getOfflineModels(): Promise<OfflineModelInfo[]> {
+    if (!NativeBridge) return [];
+    return NativeBridge.getOfflineModels();
+  },
+  async downloadOfflineModel(modelId: string): Promise<boolean> {
+    if (!NativeBridge) return false;
+    return NativeBridge.downloadOfflineModel(modelId);
+  },
+  async deleteOfflineModel(modelId: string): Promise<boolean> {
+    if (!NativeBridge) return false;
+    return NativeBridge.deleteOfflineModel(modelId);
   },
 };

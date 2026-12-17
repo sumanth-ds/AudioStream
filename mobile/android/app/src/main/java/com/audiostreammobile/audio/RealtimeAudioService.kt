@@ -11,15 +11,18 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.IBinder
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.audiostreammobile.AudioStreamState
+import com.audiostreammobile.DictationConfig
 import com.audiostreammobile.accessibility.FlowAccessibilityService
 import com.audiostreammobile.bridge.AudioStreamModule
 import com.audiostreammobile.overlay.FloatingBubbleService
+import com.audiostreammobile.stt.OfflineSherpaEngine
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -78,15 +81,19 @@ class RealtimeAudioService : Service() {
         .build()
 
     private var webSocket: WebSocket? = null
+    private var offlineEngine: OfflineSherpaEngine? = null
     private var audioRecord: AudioRecord? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
     private var captureThread: Thread? = null
+
+    private fun isSessionActive(): Boolean = webSocket != null || offlineEngine != null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                if (webSocket != null && !AudioStreamState.isRecording) {
+                if (isSessionActive() && !AudioStreamState.isRecording) {
                     resumeMic()
                 } else {
                     startSession()
@@ -94,7 +101,7 @@ class RealtimeAudioService : Service() {
             }
             ACTION_STOP -> stopSession()
             ACTION_TOGGLE_MIC -> {
-                if (webSocket == null) {
+                if (!isSessionActive()) {
                     startSession()
                 } else if (AudioStreamState.isRecording) {
                     pauseMic()
@@ -112,19 +119,24 @@ class RealtimeAudioService : Service() {
     }
 
     private fun startSession() {
-        if (webSocket != null) return
+        if (isSessionActive()) return
 
         val config = AudioStreamState.loadConfig(this)
-        if (config.token.isBlank()) {
-            AudioStreamModule.emitStatus("error", "Missing JWT token. Open AudioStream Settings.")
-            stopSelf()
-            return
-        }
-
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
             AudioStreamModule.emitStatus("error", "Microphone permission not granted.")
+            stopSelf()
+            return
+        }
+
+        if (config.sttEngine == "offline") {
+            startOfflineSession(config)
+            return
+        }
+
+        if (config.token.isBlank()) {
+            AudioStreamModule.emitStatus("error", "Missing JWT token. Open AudioStream Settings.")
             stopSelf()
             return
         }
@@ -147,7 +159,7 @@ class RealtimeAudioService : Service() {
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 AudioStreamModule.emitStatus("connected", null)
-                startAudioCapture(ws)
+                startAudioCapture(ws = ws, engine = null, sampleRate = SAMPLE_RATE)
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
@@ -166,6 +178,51 @@ class RealtimeAudioService : Service() {
                 }
             }
         })
+    }
+
+    private fun startOfflineSession(config: DictationConfig) {
+        ensureNotificationChannel()
+        startForeground(NOTIFICATION_ID, buildNotification("Loading offline STT (${config.offlineModelId})..."))
+
+        AudioStreamState.isRecording = true
+        AudioStreamState.isMuted = false
+        FloatingBubbleService.refreshState(this)
+        AudioStreamModule.emitStatus("connecting", null)
+
+        val engine = OfflineSherpaEngine(
+            context = this,
+            modelId = config.offlineModelId,
+            numThreads = config.offlineThreads,
+            vadSilenceMs = config.offlineVadSilenceMs,
+            onSpeechState = { detected ->
+                AudioStreamModule.emitSpeech(detected)
+            },
+            onTranscript = { text ->
+                AudioStreamModule.emitTranscript(text, "user", true)
+                FlowAccessibilityService.instance?.injectText(text)
+                AudioStreamModule.emitDictation(text)
+            },
+            onError = { msg ->
+                AudioStreamModule.emitStatus("error", msg)
+                stopSession()
+            },
+        )
+        offlineEngine = engine
+
+        thread(start = true, name = "OfflineSttInit") {
+            val ready = engine.initialize()
+            if (!ready || offlineEngine !== engine) {
+                if (offlineEngine === engine) {
+                    stopSession()
+                }
+                return@thread
+            }
+
+            val mgr = getSystemService(NotificationManager::class.java)
+            mgr.notify(NOTIFICATION_ID, buildNotification("Offline STT Listening (${config.offlineModelId})"))
+            AudioStreamModule.emitStatus("connected", null)
+            startAudioCapture(ws = null, engine = engine, sampleRate = OfflineSherpaEngine.SAMPLE_RATE)
+        }
     }
 
     private fun handleServerMessage(ws: WebSocket, raw: String) {
@@ -272,17 +329,26 @@ class RealtimeAudioService : Service() {
         AudioStreamModule.emitWsEvent("out", "session.update")
     }
 
-    private fun startAudioCapture(ws: WebSocket) {
+    private fun startAudioCapture(
+        ws: WebSocket?,
+        engine: OfflineSherpaEngine?,
+        sampleRate: Int,
+    ) {
         val minBuf = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE,
+            sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        val bufferSize = maxOf(minBuf, SAMPLE_RATE / 5 * 2) // ~200ms
+        val bufferSize = maxOf(minBuf, sampleRate / 5 * 2) // ~200ms
 
+        val audioSource = if (engine != null) {
+            MediaRecorder.AudioSource.MIC
+        } else {
+            MediaRecorder.AudioSource.VOICE_RECOGNITION
+        }
         val recorder = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            SAMPLE_RATE,
+            audioSource,
+            sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
             bufferSize
@@ -291,7 +357,9 @@ class RealtimeAudioService : Service() {
         recorder.startRecording()
 
         captureThread = thread(start = true, name = "AudioStreamCapture") {
-            val chunkBytes = ByteArray(4800) // 100ms at 24kHz PCM16
+            // 40ms chunk in offline mode for low VAD latency, 100ms in online mode
+            val chunkSamples = if (engine != null) sampleRate / 25 else sampleRate / 10
+            val chunkBytes = ByteArray(chunkSamples * 2)
             while (AudioStreamState.isRecording) {
                 val read = recorder.read(chunkBytes, 0, chunkBytes.size)
                 if (read > 0) {
@@ -303,12 +371,16 @@ class RealtimeAudioService : Service() {
                     val rms = computeRms(chunkBytes, read)
                     AudioStreamState.currentRms = rms
                     AudioStreamModule.emitMicLevel(rms)
-                    val encoded = Base64.encodeToString(chunkBytes, 0, read, Base64.NO_WRAP)
-                    val frame = JSONObject().apply {
-                        put("type", "input_audio_buffer.append")
-                        put("audio", encoded)
+                    if (engine != null) {
+                        engine.processPcm16(chunkBytes, read)
+                    } else if (ws != null) {
+                        val encoded = Base64.encodeToString(chunkBytes, 0, read, Base64.NO_WRAP)
+                        val frame = JSONObject().apply {
+                            put("type", "input_audio_buffer.append")
+                            put("audio", encoded)
+                        }
+                        ws.send(frame.toString())
                     }
-                    ws.send(frame.toString())
                 }
             }
         }
@@ -334,6 +406,13 @@ class RealtimeAudioService : Service() {
         AudioStreamState.currentRms = 0f
         AudioStreamModule.emitMicLevel(0f)
         AudioStreamModule.emitSpeech(false)
+        offlineEngine?.flushPending()
+
+        try {
+            noiseSuppressor?.release()
+        } catch (_: Exception) {
+        }
+        noiseSuppressor = null
 
         try {
             audioRecord?.stop()
@@ -349,13 +428,20 @@ class RealtimeAudioService : Service() {
     }
 
     private fun resumeMic() {
-        val ws = webSocket ?: return
-        if (AudioStreamState.isRecording) return
+        if (!isSessionActive() || AudioStreamState.isRecording) return
         AudioStreamState.isRecording = true
         val mgr = getSystemService(NotificationManager::class.java)
-        mgr.notify(NOTIFICATION_ID, buildNotification("Listening & streaming..."))
-        FloatingBubbleService.refreshState(this)
-        startAudioCapture(ws)
+        val engine = offlineEngine
+        val ws = webSocket
+        if (engine != null) {
+            mgr.notify(NOTIFICATION_ID, buildNotification("Offline STT Listening"))
+            FloatingBubbleService.refreshState(this)
+            startAudioCapture(ws = null, engine = engine, sampleRate = OfflineSherpaEngine.SAMPLE_RATE)
+        } else if (ws != null) {
+            mgr.notify(NOTIFICATION_ID, buildNotification("Listening & streaming..."))
+            FloatingBubbleService.refreshState(this)
+            startAudioCapture(ws = ws, engine = null, sampleRate = SAMPLE_RATE)
+        }
     }
 
     private fun stopSession() {
@@ -366,12 +452,24 @@ class RealtimeAudioService : Service() {
         AudioStreamModule.emitSpeech(false)
 
         try {
+            noiseSuppressor?.release()
+        } catch (_: Exception) {
+        }
+        noiseSuppressor = null
+
+        try {
             audioRecord?.stop()
             audioRecord?.release()
         } catch (_: Exception) {
         }
         audioRecord = null
         captureThread = null
+
+        try {
+            offlineEngine?.release()
+        } catch (_: Exception) {
+        }
+        offlineEngine = null
 
         try {
             webSocket?.close(1000, "Stopped")

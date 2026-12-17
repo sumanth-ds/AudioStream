@@ -47,7 +47,7 @@ jobs:
   quality-and-tests:
     name: Web, Mobile JS & Backend Quality
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 25
     steps:
       - name: Checkout Code
@@ -105,17 +105,15 @@ jobs:
     name: Android Build & Delivery
     needs: [quality-and-tests]
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 60
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Free Disk Space on GitHub-Hosted Runner
+      - name: Check Self-Hosted Runner Disk Space
         shell: bash
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/system-images || true
-          df -h
+        run: df -h || true
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -273,7 +271,7 @@ jobs:
     name: Security Audit, SBOM & CodeQL
     needs: [quality-and-tests]
     if: always() && (github.event_name == 'schedule' || needs.quality-and-tests.result == 'success')
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 25
     steps:
       - name: Checkout Code
@@ -323,7 +321,7 @@ jobs:
     name: Secret Scanning (Gitleaks)
     needs: [quality-and-tests]
     if: always() && (github.event_name == 'schedule' || needs.quality-and-tests.result == 'success')
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     steps:
       - name: Checkout Code
