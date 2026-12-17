@@ -28,3 +28,11 @@ Open `http://localhost:5173`, paste your JWT token into **Bearer JWT Token**, an
 | Live Transcript & Floating Dock | Connection & Auth Settings |
 | :---: | :---: |
 | <img src="docs/mobile-home.png" alt="AudioStream Live Transcript" width="280" /> | <img src="docs/mobile-settings.jpg" alt="AudioStream Settings" width="280" /> |
+
+## Contributing
+
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
