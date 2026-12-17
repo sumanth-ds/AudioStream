@@ -92,11 +92,20 @@ jobs:
 
       - name: Mobile JS Install, Typecheck, Lint & Tests
         working-directory: mobile
+        shell: bash
         run: |
           npm ci
           npx tsc --noEmit
           npm run lint
-          npm test -- --watchAll=false
+          if [[ "$PWD" == *"/node_modules/"* ]]; then
+            TMP_MOBILE="/tmp/audiostream-mobile-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            rm -rf "$TMP_MOBILE"
+            cp -a "$PWD" "$TMP_MOBILE"
+            trap 'rm -rf "$TMP_MOBILE"' EXIT
+            (cd "$TMP_MOBILE" && npm test -- --watchAll=false)
+          else
+            npm test -- --watchAll=false
+          fi
 
   # ─────────────────────────────────────────────────────────────────────────────
   # STAGE 2: Android Native Build, Signing Verification & APK Release Delivery
