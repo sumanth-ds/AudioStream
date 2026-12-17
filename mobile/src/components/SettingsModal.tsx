@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -8,16 +8,36 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ConnectionStatus, SessionMode } from "../native/AudioStreamBridge";
+import {
+  ConnectionStatus,
+  OfflineModelInfo,
+  SessionMode,
+  SttEngine,
+} from "../native/AudioStreamBridge";
 import { COLORS } from "../theme";
 import { inspectJwt } from "../utils/jwt";
 
 interface SettingsModalProps {
   visible: boolean;
   onClose: () => void;
+  sttEngine: SttEngine;
+  onSttEngineChange: (value: SttEngine) => void;
+  offlineModelId: string;
+  onOfflineModelIdChange: (value: string) => void;
+  offlineThreads: number;
+  onOfflineThreadsChange: (value: number) => void;
+  offlineVadSilenceMs: number;
+  onOfflineVadSilenceMsChange: (value: number) => void;
+  offlineModels: OfflineModelInfo[];
+  downloadingModelId: string | null;
+  downloadProgress: number;
+  downloadStatusText: string;
+  onDownloadModel: (modelId: string) => void;
+  onDeleteModel: (modelId: string) => void;
   token: string;
   onTokenChange: (value: string) => void;
   model: string;
@@ -66,9 +86,26 @@ const SPOKEN_LANGUAGES = [
   { value: "ar", label: "Arabic (ar)" },
 ];
 
+const THREAD_OPTIONS = [2, 4, 6];
+const VAD_SILENCE_OPTIONS = [250, 350, 500];
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   visible,
   onClose,
+  sttEngine,
+  onSttEngineChange,
+  offlineModelId,
+  onOfflineModelIdChange,
+  offlineThreads,
+  onOfflineThreadsChange,
+  offlineVadSilenceMs,
+  onOfflineVadSilenceMsChange,
+  offlineModels,
+  downloadingModelId,
+  downloadProgress,
+  downloadStatusText,
+  onDownloadModel,
+  onDeleteModel,
   token,
   onTokenChange,
   model,
@@ -89,10 +126,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   errorMessage,
 }) => {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [showToken, setShowToken] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<
-    "mode" | "stt" | "lang" | null
+    "mode" | "stt" | "lang" | "offlineModel" | null
   >(null);
+
+  useEffect(() => {
+    const showEvent =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const jwtInfo = useMemo(() => inspectJwt(token), [token]);
   const isBusy = status === "connecting" || status === "connected";
@@ -105,249 +163,522 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const selectedLangLabel =
     SPOKEN_LANGUAGES.find((l) => l.value === inputLanguage)?.label ??
     inputLanguage;
+  const selectedOfflineModel = useMemo(
+    () => offlineModels.find((m) => m.id === offlineModelId),
+    [offlineModels, offlineModelId]
+  );
+
+  const canStartOffline =
+    sttEngine === "offline" &&
+    Boolean(selectedOfflineModel?.isDownloaded) &&
+    downloadingModelId === null;
+  const canStartOnline = sttEngine === "online" && token.trim().length > 0;
+  const canConnect = sttEngine === "offline" ? canStartOffline : canStartOnline;
+
+  const availableSheetHeight =
+    keyboardHeight > 0
+      ? Math.max(260, windowHeight - keyboardHeight - insets.top - 12)
+      : windowHeight * 0.88;
 
   return (
     <Modal
       visible={visible}
       transparent
       animationType="slide"
+      statusBarTranslucent={false}
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      <View
+        style={[
+          styles.backdrop,
+          keyboardHeight > 0 && { paddingBottom: keyboardHeight },
+        ]}
       >
         <Pressable style={styles.backdropDismiss} onPress={onClose} />
         <View
           style={[
-            styles.sheet,
-            { paddingBottom: Math.max(insets.bottom, 16) },
+            styles.sheetCard,
+            {
+              maxHeight: availableSheetHeight,
+              paddingBottom:
+                keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 16),
+            },
           ]}
         >
           <View style={styles.sheetHeader}>
             <Text style={styles.sheetTitle}>Settings</Text>
-            <Pressable style={styles.closeBtn} onPress={onClose}>
-              <Text style={styles.closeBtnText}>✕</Text>
-            </Pressable>
+            <View style={styles.headerRight}>
+              <View
+                style={[
+                  styles.statusPill,
+                  status === "connected" && styles.statusPillConnected,
+                  status === "error" && styles.statusPillError,
+                ]}
+              >
+                <Text style={styles.statusPillText}>{status.toUpperCase()}</Text>
+              </View>
+              <Pressable style={styles.closeBtn} onPress={onClose}>
+                <Text style={styles.closeBtnText}>✕</Text>
+              </Pressable>
+            </View>
           </View>
 
           <ScrollView
             style={styles.sheetScroll}
             contentContainerStyle={styles.sheetContent}
             keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
             showsVerticalScrollIndicator={false}
           >
-            <View style={styles.panelCard}>
-              <View style={styles.panelHeader}>
-                <Text style={styles.panelTitle}>Connection &amp; Auth</Text>
-                <View
-                  style={[
-                    styles.statusPill,
-                    status === "connected" && styles.statusPillConnected,
-                    status === "error" && styles.statusPillError,
-                  ]}
-                >
-                  <Text style={styles.statusPillText}>
-                    {status.toUpperCase()}
-                  </Text>
-                </View>
-              </View>
-
-              <Text style={styles.label}>Bearer JWT Token</Text>
-              <View style={styles.inputWithAction}>
-                <TextInput
-                  style={[styles.input, styles.inputFlex]}
-                  value={token}
-                  onChangeText={onTokenChange}
-                  secureTextEntry={!showToken}
-                  placeholder="Paste eyJhbGci... or Bearer eyJhbGci..."
-                  placeholderTextColor={COLORS.textMuted}
-                  editable={!isBusy}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
+            {/* Card 1: STT Engine Selector */}
+            <View style={styles.cardView}>
+              <Text style={styles.cardTitle}>Speech-to-Text Engine</Text>
+              <View style={styles.segmentedRow}>
                 <Pressable
-                  style={styles.eyeBtn}
-                  onPress={() => setShowToken((v) => !v)}
-                >
-                  <Text style={styles.eyeBtnText}>
-                    {showToken ? "Hide" : "Show"}
-                  </Text>
-                </Pressable>
-              </View>
-
-              {token.trim().length > 0 && (
-                <View
                   style={[
-                    styles.jwtBadge,
-                    !jwtInfo.validFormat || jwtInfo.isExpired
-                      ? styles.jwtBadgeWarn
-                      : styles.jwtBadgeOk,
+                    styles.segmentBtn,
+                    sttEngine === "online" && styles.segmentBtnActive,
+                    isBusy && styles.disabledBox,
                   ]}
+                  disabled={isBusy}
+                  onPress={() => {
+                    setOpenDropdown(null);
+                    onSttEngineChange("online");
+                  }}
                 >
                   <Text
                     style={[
-                      styles.jwtBadgeText,
-                      !jwtInfo.validFormat || jwtInfo.isExpired
-                        ? styles.jwtTextWarn
-                        : styles.jwtTextOk,
+                      styles.segmentText,
+                      sttEngine === "online" && styles.segmentTextActive,
                     ]}
                   >
-                    {jwtInfo.validFormat
-                      ? `${jwtInfo.email ?? jwtInfo.sub ?? "Valid JWT"}${
-                          jwtInfo.expiresAtLabel
-                            ? jwtInfo.isExpired
-                              ? ` · Expired (${jwtInfo.expiresAtLabel})`
-                              : ` · Expires ${jwtInfo.expiresAtLabel}`
-                            : ""
-                        }`
-                      : "Invalid JWT format (expected 3 dot-separated segments)"}
+                    Online (OpenAI)
                   </Text>
-                </View>
-              )}
+                </Pressable>
 
-              <View style={styles.fieldRow}>
-                <View style={styles.fieldHalf}>
-                  <Text style={styles.label}>Realtime Model</Text>
+                <Pressable
+                  style={[
+                    styles.segmentBtn,
+                    sttEngine === "offline" && styles.segmentBtnActive,
+                    isBusy && styles.disabledBox,
+                  ]}
+                  disabled={isBusy}
+                  onPress={() => {
+                    setOpenDropdown(null);
+                    onSttEngineChange("offline");
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      sttEngine === "offline" && styles.segmentTextActive,
+                    ]}
+                  >
+                    Offline (Sherpa-ONNX)
+                  </Text>
+                </Pressable>
+              </View>
+              <Text style={styles.helperText}>
+                {sttEngine === "offline"
+                  ? "Runs IndicConformer / Whisper INT8 locally at 16 kHz with VAD endpointing."
+                  : "Streams 24 kHz audio to OpenAI Realtime API."}
+              </Text>
+            </View>
+
+            {/* Card 2: Offline Model & Fast STT Config */}
+            {sttEngine === "offline" ? (
+              <View style={styles.cardView}>
+                <View style={styles.cardHeaderRow}>
+                  <Text style={styles.cardTitle}>Offline Model &amp; Speed</Text>
+                  <View
+                    style={[
+                      styles.badgePill,
+                      selectedOfflineModel?.isDownloaded
+                        ? styles.badgePillOk
+                        : styles.badgePillWarn,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.badgePillText,
+                        selectedOfflineModel?.isDownloaded
+                          ? styles.jwtTextOk
+                          : styles.jwtTextWarn,
+                      ]}
+                    >
+                      {selectedOfflineModel?.isDownloaded
+                        ? `Ready · ${selectedOfflineModel.downloadedSizeMb.toFixed(0)} MB`
+                        : `Not Downloaded · ~${selectedOfflineModel?.approxSizeMb ?? 190} MB`}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={styles.label}>Language Model (HuggingFace)</Text>
+                <Pressable
+                  style={[styles.selectBox, isBusy && styles.disabledBox]}
+                  onPress={() =>
+                    !isBusy &&
+                    setOpenDropdown((v) =>
+                      v === "offlineModel" ? null : "offlineModel"
+                    )
+                  }
+                >
+                  <Text style={styles.selectText} numberOfLines={1}>
+                    {selectedOfflineModel?.name ?? offlineModelId}
+                  </Text>
+                  <Text style={styles.selectArrow}>▾</Text>
+                </Pressable>
+
+                {openDropdown === "offlineModel" && (
+                  <View style={styles.dropdownMenu}>
+                    <ScrollView
+                      style={styles.dropdownScroll}
+                      nestedScrollEnabled
+                      keyboardShouldPersistTaps="handled"
+                    >
+                      {offlineModels.map((opt) => (
+                        <Pressable
+                          key={opt.id}
+                          style={[
+                            styles.dropdownItem,
+                            offlineModelId === opt.id &&
+                              styles.dropdownItemActive,
+                          ]}
+                          onPress={() => {
+                            onOfflineModelIdChange(opt.id);
+                            setOpenDropdown(null);
+                          }}
+                        >
+                          <View style={styles.dropdownRow}>
+                            <Text style={styles.dropdownItemText}>
+                              {opt.name}
+                            </Text>
+                            <Text style={styles.dropdownMeta}>
+                              {opt.isDownloaded
+                                ? "Ready"
+                                : `~${opt.approxSizeMb} MB`}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  </View>
+                )}
+
+                {downloadingModelId === offlineModelId ? (
+                  <View style={styles.progressBox}>
+                    <View style={styles.progressHeader}>
+                      <Text style={styles.progressText}>
+                        {downloadStatusText || "Downloading..."}
+                      </Text>
+                      <Text style={styles.progressText}>{downloadProgress}%</Text>
+                    </View>
+                    <View style={styles.progressTrack}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          { width: `${downloadProgress}%` },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                ) : (
+                  <View style={styles.modelActionsRow}>
+                    {!selectedOfflineModel?.isDownloaded ? (
+                      <Pressable
+                        style={[
+                          styles.btn,
+                          styles.btnPrimary,
+                          styles.btnFlex,
+                          (isBusy || downloadingModelId !== null) &&
+                            styles.btnDisabled,
+                        ]}
+                        disabled={isBusy || downloadingModelId !== null}
+                        onPress={() => onDownloadModel(offlineModelId)}
+                      >
+                        <Text style={styles.btnText}>
+                          Download Model (~
+                          {selectedOfflineModel?.approxSizeMb ?? 190} MB)
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        style={[
+                          styles.btn,
+                          styles.btnSecondary,
+                          styles.btnFlex,
+                          isBusy && styles.btnDisabled,
+                        ]}
+                        disabled={isBusy}
+                        onPress={() => onDeleteModel(offlineModelId)}
+                      >
+                        <Text style={styles.btnText}>Delete Local Model</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+
+                <View style={styles.fieldRow}>
+                  <View style={styles.fieldHalf}>
+                    <Text style={styles.label}>CPU Threads</Text>
+                    <View style={styles.chipRow}>
+                      {THREAD_OPTIONS.map((t) => (
+                        <Pressable
+                          key={t}
+                          style={[
+                            styles.chip,
+                            offlineThreads === t && styles.chipActive,
+                            isBusy && styles.disabledBox,
+                          ]}
+                          disabled={isBusy}
+                          onPress={() => onOfflineThreadsChange(t)}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              offlineThreads === t && styles.chipTextActive,
+                            ]}
+                          >
+                            {t}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+
+                  <View style={styles.fieldHalf}>
+                    <Text style={styles.label}>VAD Silence (ms)</Text>
+                    <View style={styles.chipRow}>
+                      {VAD_SILENCE_OPTIONS.map((ms) => (
+                        <Pressable
+                          key={ms}
+                          style={[
+                            styles.chip,
+                            offlineVadSilenceMs === ms && styles.chipActive,
+                            isBusy && styles.disabledBox,
+                          ]}
+                          disabled={isBusy}
+                          onPress={() => onOfflineVadSilenceMsChange(ms)}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              offlineVadSilenceMs === ms &&
+                                styles.chipTextActive,
+                            ]}
+                          >
+                            {ms}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                </View>
+              </View>
+            ) : (
+              /* Card 2 (Online): Connection & Auth */
+              <View style={styles.cardView}>
+                <Text style={styles.cardTitle}>Connection &amp; Auth</Text>
+
+                <Text style={styles.label}>Bearer JWT Token</Text>
+                <View style={styles.inputWithAction}>
                   <TextInput
-                    style={styles.input}
-                    value={model}
-                    onChangeText={onModelChange}
-                    editable={!isBusy}
-                    placeholder="gpt-realtime-2.1"
+                    style={[styles.input, styles.inputFlex]}
+                    value={token}
+                    onChangeText={onTokenChange}
+                    secureTextEntry={!showToken}
+                    placeholder="Paste eyJhbGci... or Bearer eyJhbGci..."
                     placeholderTextColor={COLORS.textMuted}
+                    editable={!isBusy}
                     autoCapitalize="none"
                     autoCorrect={false}
                   />
-                </View>
-
-                <View style={styles.fieldHalf}>
-                  <Text style={styles.label}>Session Mode</Text>
                   <Pressable
-                    style={[styles.selectBox, isBusy && styles.disabledBox]}
-                    onPress={() =>
-                      !isBusy &&
-                      setOpenDropdown((v) => (v === "mode" ? null : "mode"))
-                    }
+                    style={styles.eyeBtn}
+                    onPress={() => setShowToken((v) => !v)}
                   >
-                    <Text style={styles.selectText} numberOfLines={1}>
-                      {selectedModeLabel}
+                    <Text style={styles.eyeBtnText}>
+                      {showToken ? "Hide" : "Show"}
                     </Text>
-                    <Text style={styles.selectArrow}>▾</Text>
                   </Pressable>
                 </View>
+
+                {token.trim().length > 0 && (
+                  <View
+                    style={[
+                      styles.jwtBadge,
+                      !jwtInfo.validFormat || jwtInfo.isExpired
+                        ? styles.jwtBadgeWarn
+                        : styles.jwtBadgeOk,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.jwtBadgeText,
+                        !jwtInfo.validFormat || jwtInfo.isExpired
+                          ? styles.jwtTextWarn
+                          : styles.jwtTextOk,
+                      ]}
+                    >
+                      {jwtInfo.validFormat
+                        ? `${jwtInfo.email ?? jwtInfo.sub ?? "Valid JWT"}${
+                            jwtInfo.expiresAtLabel
+                              ? jwtInfo.isExpired
+                                ? ` · Expired (${jwtInfo.expiresAtLabel})`
+                                : ` · Expires ${jwtInfo.expiresAtLabel}`
+                              : ""
+                          }`
+                        : "Invalid JWT format (expected 3 dot-separated segments)"}
+                    </Text>
+                  </View>
+                )}
+
+                <View style={styles.fieldRow}>
+                  <View style={styles.fieldHalf}>
+                    <Text style={styles.label}>Realtime Model</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={model}
+                      onChangeText={onModelChange}
+                      editable={!isBusy}
+                      placeholder="gpt-realtime-2.1"
+                      placeholderTextColor={COLORS.textMuted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                  </View>
+
+                  <View style={styles.fieldHalf}>
+                    <Text style={styles.label}>Session Mode</Text>
+                    <Pressable
+                      style={[styles.selectBox, isBusy && styles.disabledBox]}
+                      onPress={() =>
+                        !isBusy &&
+                        setOpenDropdown((v) => (v === "mode" ? null : "mode"))
+                      }
+                    >
+                      <Text style={styles.selectText} numberOfLines={1}>
+                        {selectedModeLabel}
+                      </Text>
+                      <Text style={styles.selectArrow}>▾</Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                {openDropdown === "mode" && (
+                  <View style={styles.dropdownMenu}>
+                    {SESSION_MODES.map((opt) => (
+                      <Pressable
+                        key={opt.value}
+                        style={[
+                          styles.dropdownItem,
+                          mode === opt.value && styles.dropdownItemActive,
+                        ]}
+                        onPress={() => {
+                          onModeChange(opt.value);
+                          setOpenDropdown(null);
+                        }}
+                      >
+                        <Text style={styles.dropdownItemText}>{opt.label}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+
+                <View style={styles.fieldRow}>
+                  <View style={styles.fieldHalf}>
+                    <Text style={styles.label}>Transcription Model</Text>
+                    <Pressable
+                      style={[styles.selectBox, isBusy && styles.disabledBox]}
+                      onPress={() =>
+                        !isBusy &&
+                        setOpenDropdown((v) => (v === "stt" ? null : "stt"))
+                      }
+                    >
+                      <Text style={styles.selectText} numberOfLines={1}>
+                        {selectedSttLabel}
+                      </Text>
+                      <Text style={styles.selectArrow}>▾</Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.fieldHalf}>
+                    <Text style={styles.label}>Spoken Language</Text>
+                    <Pressable
+                      style={[styles.selectBox, isBusy && styles.disabledBox]}
+                      onPress={() =>
+                        !isBusy &&
+                        setOpenDropdown((v) => (v === "lang" ? null : "lang"))
+                      }
+                    >
+                      <Text style={styles.selectText} numberOfLines={1}>
+                        {selectedLangLabel}
+                      </Text>
+                      <Text style={styles.selectArrow}>▾</Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                {openDropdown === "stt" && (
+                  <View style={styles.dropdownMenu}>
+                    {TRANSCRIPTION_MODELS.map((opt) => (
+                      <Pressable
+                        key={opt.value}
+                        style={[
+                          styles.dropdownItem,
+                          transcriptionModel === opt.value &&
+                            styles.dropdownItemActive,
+                        ]}
+                        onPress={() => {
+                          onTranscriptionModelChange(opt.value);
+                          setOpenDropdown(null);
+                        }}
+                      >
+                        <Text style={styles.dropdownItemText}>{opt.label}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+
+                {openDropdown === "lang" && (
+                  <View style={styles.dropdownMenu}>
+                    {SPOKEN_LANGUAGES.map((opt) => (
+                      <Pressable
+                        key={opt.value}
+                        style={[
+                          styles.dropdownItem,
+                          inputLanguage === opt.value &&
+                            styles.dropdownItemActive,
+                        ]}
+                        onPress={() => {
+                          onInputLanguageChange(opt.value);
+                          setOpenDropdown(null);
+                        }}
+                      >
+                        <Text style={styles.dropdownItemText}>{opt.label}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+
+                {mode === "translate" && (
+                  <View>
+                    <Text style={styles.label}>Translate Output To</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={targetLanguage}
+                      onChangeText={onTargetLanguageChange}
+                      editable={!isBusy}
+                      placeholder="English"
+                      placeholderTextColor={COLORS.textMuted}
+                    />
+                  </View>
+                )}
               </View>
+            )}
 
-              {openDropdown === "mode" && (
-                <View style={styles.dropdownMenu}>
-                  {SESSION_MODES.map((opt) => (
-                    <Pressable
-                      key={opt.value}
-                      style={[
-                        styles.dropdownItem,
-                        mode === opt.value && styles.dropdownItemActive,
-                      ]}
-                      onPress={() => {
-                        onModeChange(opt.value);
-                        setOpenDropdown(null);
-                      }}
-                    >
-                      <Text style={styles.dropdownItemText}>{opt.label}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-
-              <View style={styles.fieldRow}>
-                <View style={styles.fieldHalf}>
-                  <Text style={styles.label}>Transcription Model</Text>
-                  <Pressable
-                    style={[styles.selectBox, isBusy && styles.disabledBox]}
-                    onPress={() =>
-                      !isBusy &&
-                      setOpenDropdown((v) => (v === "stt" ? null : "stt"))
-                    }
-                  >
-                    <Text style={styles.selectText} numberOfLines={1}>
-                      {selectedSttLabel}
-                    </Text>
-                    <Text style={styles.selectArrow}>▾</Text>
-                  </Pressable>
-                </View>
-
-                <View style={styles.fieldHalf}>
-                  <Text style={styles.label}>Spoken Language</Text>
-                  <Pressable
-                    style={[styles.selectBox, isBusy && styles.disabledBox]}
-                    onPress={() =>
-                      !isBusy &&
-                      setOpenDropdown((v) => (v === "lang" ? null : "lang"))
-                    }
-                  >
-                    <Text style={styles.selectText} numberOfLines={1}>
-                      {selectedLangLabel}
-                    </Text>
-                    <Text style={styles.selectArrow}>▾</Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              {openDropdown === "stt" && (
-                <View style={styles.dropdownMenu}>
-                  {TRANSCRIPTION_MODELS.map((opt) => (
-                    <Pressable
-                      key={opt.value}
-                      style={[
-                        styles.dropdownItem,
-                        transcriptionModel === opt.value &&
-                          styles.dropdownItemActive,
-                      ]}
-                      onPress={() => {
-                        onTranscriptionModelChange(opt.value);
-                        setOpenDropdown(null);
-                      }}
-                    >
-                      <Text style={styles.dropdownItemText}>{opt.label}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-
-              {openDropdown === "lang" && (
-                <View style={styles.dropdownMenu}>
-                  {SPOKEN_LANGUAGES.map((opt) => (
-                    <Pressable
-                      key={opt.value}
-                      style={[
-                        styles.dropdownItem,
-                        inputLanguage === opt.value &&
-                          styles.dropdownItemActive,
-                      ]}
-                      onPress={() => {
-                        onInputLanguageChange(opt.value);
-                        setOpenDropdown(null);
-                      }}
-                    >
-                      <Text style={styles.dropdownItemText}>{opt.label}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-
-              {mode === "translate" && (
-                <View>
-                  <Text style={styles.label}>Translate Output To</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={targetLanguage}
-                    onChangeText={onTargetLanguageChange}
-                    editable={!isBusy}
-                    placeholder="English"
-                    placeholderTextColor={COLORS.textMuted}
-                  />
-                </View>
-              )}
-
+            {/* Card 3: Actions */}
+            <View style={styles.cardView}>
               {errorMessage && (
                 <View style={styles.errorBanner}>
                   <Text style={styles.errorText}>{errorMessage}</Text>
@@ -370,12 +701,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       styles.btn,
                       styles.btnPrimary,
                       styles.btnFlex,
-                      !token.trim() && styles.btnDisabled,
+                      !canConnect && styles.btnDisabled,
                     ]}
                     onPress={onConnect}
-                    disabled={!token.trim()}
+                    disabled={!canConnect}
                   >
-                    <Text style={styles.btnText}>Connect &amp; Start Mic</Text>
+                    <Text style={styles.btnText}>
+                      {sttEngine === "offline"
+                        ? "Start Offline Mic"
+                        : "Connect & Start Mic"}
+                    </Text>
                   </Pressable>
                 )}
 
@@ -397,7 +732,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </View>
           </ScrollView>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 };
@@ -405,19 +740,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.68)",
+    backgroundColor: "rgba(0, 0, 0, 0.72)",
     justifyContent: "flex-end",
   },
   backdropDismiss: {
     flex: 1,
   },
-  sheet: {
-    backgroundColor: "rgba(18, 21, 28, 0.94)",
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+  sheetCard: {
+    backgroundColor: "rgba(18, 21, 28, 0.97)",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
     borderTopWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.18)",
-    maxHeight: "88%",
+    elevation: 16,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
   },
   sheetHeader: {
     flexDirection: "row",
@@ -427,6 +766,11 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderHairline,
+  },
+  headerRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
   },
   sheetTitle: {
     color: COLORS.textPrimary,
@@ -454,25 +798,80 @@ const styles = StyleSheet.create({
   },
   sheetContent: {
     padding: 14,
+    gap: 12,
   },
-  panelCard: {
+  cardView: {
     backgroundColor: COLORS.bgSurface,
-    borderRadius: 22,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: COLORS.borderHairline,
     borderTopColor: COLORS.borderTopSheen,
     padding: 14,
     gap: 10,
+    elevation: 6,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
   },
-  panelHeader: {
+  cardHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 2,
+    gap: 8,
   },
-  panelTitle: {
+  cardTitle: {
     color: COLORS.textPrimary,
-    fontSize: 15,
+    fontSize: 14.5,
+    fontWeight: "600",
+  },
+  segmentedRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.bgElevated,
+    borderWidth: 1,
+    borderColor: COLORS.borderHairline,
+    alignItems: "center",
+  },
+  segmentBtnActive: {
+    backgroundColor: "rgba(79, 70, 229, 0.32)",
+    borderColor: "rgba(138, 180, 248, 0.6)",
+  },
+  segmentText: {
+    color: COLORS.textMuted,
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  segmentTextActive: {
+    color: COLORS.textPrimary,
+  },
+  helperText: {
+    color: COLORS.textMuted,
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  badgePill: {
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderWidth: 1,
+  },
+  badgePillOk: {
+    backgroundColor: "rgba(52, 211, 153, 0.12)",
+    borderColor: "rgba(52, 211, 153, 0.35)",
+  },
+  badgePillWarn: {
+    backgroundColor: "rgba(251, 191, 36, 0.12)",
+    borderColor: "rgba(251, 191, 36, 0.35)",
+  },
+  badgePillText: {
+    fontSize: 10.5,
     fontWeight: "600",
   },
   statusPill: {
@@ -500,7 +899,7 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     fontSize: 11.5,
     fontWeight: "500",
-    marginBottom: 5,
+    marginBottom: 4,
   },
   inputWithAction: {
     flexDirection: "row",
@@ -595,6 +994,19 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderHairline,
     overflow: "hidden",
   },
+  dropdownScroll: {
+    maxHeight: 200,
+  },
+  dropdownRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  dropdownMeta: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+  },
   dropdownItem: {
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -607,6 +1019,55 @@ const styles = StyleSheet.create({
   dropdownItemText: {
     color: COLORS.textPrimary,
     fontSize: 12.5,
+  },
+  progressBox: {
+    gap: 6,
+  },
+  progressHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  progressText: {
+    color: COLORS.textMuted,
+    fontSize: 11.5,
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: COLORS.bgElevated,
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: "100%",
+    backgroundColor: "rgba(138, 180, 248, 0.85)",
+  },
+  modelActionsRow: {
+    flexDirection: "row",
+  },
+  chipRow: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  chip: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: COLORS.bgElevated,
+    borderWidth: 1,
+    borderColor: COLORS.borderHairline,
+    alignItems: "center",
+  },
+  chipActive: {
+    backgroundColor: "rgba(79, 70, 229, 0.32)",
+    borderColor: "rgba(138, 180, 248, 0.6)",
+  },
+  chipText: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  chipTextActive: {
+    color: COLORS.textPrimary,
   },
   errorBanner: {
     backgroundColor: "rgba(248, 113, 113, 0.14)",
@@ -623,7 +1084,6 @@ const styles = StyleSheet.create({
   actionRow: {
     flexDirection: "row",
     gap: 10,
-    marginTop: 4,
   },
   btn: {
     borderRadius: 999,

@@ -111,10 +111,30 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
     } else {
         implementation jscFlavor
     }
+}
+
+def sherpaOnnxAarVersion = "2.0.4"
+def sherpaOnnxAarFile = file("libs/sherpa-onnx-${sherpaOnnxAarVersion}.aar")
+
+tasks.register("downloadSherpaOnnxAar") {
+    onlyIf { !sherpaOnnxAarFile.exists() }
+    doLast {
+        sherpaOnnxAarFile.parentFile.mkdirs()
+        def url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${sherpaOnnxAarVersion}/sherpa-onnx-${sherpaOnnxAarVersion}.aar"
+        println("Downloading ${url}...")
+        new URL(url).withInputStream { i ->
+            sherpaOnnxAarFile.withOutputStream { it << i }
+        }
+    }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn("downloadSherpaOnnxAar")
 }

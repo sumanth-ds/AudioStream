@@ -17,7 +17,10 @@ import com.audiostreammobile.DictationConfig
 import com.audiostreammobile.accessibility.FlowAccessibilityService
 import com.audiostreammobile.audio.RealtimeAudioService
 import com.audiostreammobile.overlay.FloatingBubbleService
+import com.audiostreammobile.stt.OfflineModelManager
+import com.audiostreammobile.stt.OfflineModelType
 import com.facebook.react.bridge.Arguments
+import kotlin.concurrent.thread
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -73,13 +76,14 @@ class AudioStreamModule(private val reactCtx: ReactApplicationContext) :
                 .emit("AudioStreamSpeech", map)
         }
 
-        fun emitTranscript(text: String, role: String, isFinal: Boolean) {
+        fun emitTranscript(text: String, role: String, isFinal: Boolean, replace: Boolean = false) {
             val ctx = activeContext ?: return
             if (!ctx.hasActiveReactInstance()) return
             val map = Arguments.createMap().apply {
                 putString("text", text)
                 putString("role", role)
                 putBoolean("isFinal", isFinal)
+                putBoolean("replace", replace)
             }
             ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
                 .emit("AudioStreamTranscript", map)
@@ -94,6 +98,18 @@ class AudioStreamModule(private val reactCtx: ReactApplicationContext) :
             }
             ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
                 .emit("AudioStreamWsEvent", map)
+        }
+
+        fun emitModelProgress(modelId: String, progress: Int, status: String) {
+            val ctx = activeContext ?: return
+            if (!ctx.hasActiveReactInstance()) return
+            val map = Arguments.createMap().apply {
+                putString("modelId", modelId)
+                putInt("progress", progress)
+                putString("status", status)
+            }
+            ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit("AudioStreamModelProgress", map)
         }
     }
 
@@ -112,6 +128,10 @@ class AudioStreamModule(private val reactCtx: ReactApplicationContext) :
             transcriptionModel = configMap.getString("transcriptionModel") ?: "gpt-4o-transcribe",
             inputLanguage = configMap.getString("inputLanguage") ?: "auto",
             targetLanguage = configMap.getString("targetLanguage") ?: "English",
+            sttEngine = if (configMap.hasKey("sttEngine")) configMap.getString("sttEngine") ?: "online" else "online",
+            offlineModelId = if (configMap.hasKey("offlineModelId")) configMap.getString("offlineModelId") ?: "en" else "en",
+            offlineThreads = if (configMap.hasKey("offlineThreads")) configMap.getInt("offlineThreads") else 4,
+            offlineVadSilenceMs = if (configMap.hasKey("offlineVadSilenceMs")) configMap.getInt("offlineVadSilenceMs") else 450,
         )
         AudioStreamState.saveConfig(reactCtx, config)
     }
@@ -126,6 +146,10 @@ class AudioStreamModule(private val reactCtx: ReactApplicationContext) :
             putString("transcriptionModel", cfg.transcriptionModel)
             putString("inputLanguage", cfg.inputLanguage)
             putString("targetLanguage", cfg.targetLanguage)
+            putString("sttEngine", cfg.sttEngine)
+            putString("offlineModelId", cfg.offlineModelId)
+            putInt("offlineThreads", cfg.offlineThreads)
+            putInt("offlineVadSilenceMs", cfg.offlineVadSilenceMs)
         }
         promise.resolve(map)
     }
@@ -208,6 +232,46 @@ class AudioStreamModule(private val reactCtx: ReactApplicationContext) :
     fun copyToClipboard(text: String) {
         val cm = reactCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("AudioStream Transcript", text))
+    }
+
+    @ReactMethod
+    fun getOfflineModels(promise: Promise) {
+        val list = Arguments.createArray()
+        for (spec in OfflineModelManager.catalog) {
+            val downloaded = OfflineModelManager.isModelDownloaded(reactCtx, spec.id)
+            val sizeMb = if (downloaded) OfflineModelManager.getDownloadedSizeMb(reactCtx, spec.id) else 0.0
+            val item = Arguments.createMap().apply {
+                putString("id", spec.id)
+                putString("name", spec.name)
+                putString("language", spec.language)
+                putString("type", if (spec.type == OfflineModelType.WHISPER) "whisper" else "nemo_ctc")
+                putInt("approxSizeMb", spec.approxSizeMb)
+                putBoolean("isDownloaded", downloaded)
+                putDouble("downloadedSizeMb", sizeMb)
+            }
+            list.pushMap(item)
+        }
+        promise.resolve(list)
+    }
+
+    @ReactMethod
+    fun downloadOfflineModel(modelId: String, promise: Promise) {
+        thread(start = true, name = "OfflineModelDownload") {
+            try {
+                OfflineModelManager.downloadModel(reactCtx, modelId) { pct, statusText ->
+                    emitModelProgress(modelId, pct, statusText)
+                }
+                promise.resolve(true)
+            } catch (t: Throwable) {
+                promise.reject("DOWNLOAD_ERROR", t.message ?: "Model download failed", t)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun deleteOfflineModel(modelId: String, promise: Promise) {
+        val ok = OfflineModelManager.deleteModel(reactCtx, modelId)
+        promise.resolve(ok)
     }
 
     @ReactMethod
