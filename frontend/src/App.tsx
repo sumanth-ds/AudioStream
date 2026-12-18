@@ -106,7 +106,11 @@ export function App() {
             <div className="error-banner">{errorMessage}</div>
           )}
 
-          <TranscriptFeed items={transcripts} onClear={clearTranscripts} />
+          <TranscriptFeed
+            items={transcripts}
+            languageHint={mode === "transcription" ? inputLanguage : undefined}
+            onClear={clearTranscripts}
+          />
           {import.meta.env.DEV && (
             <EventLogDrawer events={events} onClear={clearEvents} />
           )}

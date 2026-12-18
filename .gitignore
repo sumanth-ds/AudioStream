@@ -12,7 +12,9 @@ mobile/android/build/
 mobile/android/app/build/
 mobile/android/app/libs/*.aar
 mobile/android/local.properties
+mobile/android/keystore.properties
 *.keystore
+*.jks
 !mobile/android/app/debug.keystore
 
 # Logs & OS

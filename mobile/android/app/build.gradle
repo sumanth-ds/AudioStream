@@ -59,6 +59,27 @@ react {
  */
 def enableProguardInReleaseBuilds = false
 
+def localSigningProperties = new Properties()
+def localSigningPropertiesFile = rootProject.file('keystore.properties')
+if (localSigningPropertiesFile.isFile()) {
+    localSigningPropertiesFile.withInputStream { localSigningProperties.load(it) }
+}
+def releaseSigningProperties = [
+    storeFile: findProperty('MYAPP_UPLOAD_STORE_FILE') ?: findProperty('android.injected.signing.store.file') ?: System.getenv('ANDROID_RELEASE_STORE_FILE') ?: System.getenv('ANDROID_KEYSTORE_FILE') ?: localSigningProperties.getProperty('storeFile'),
+    storePassword: findProperty('MYAPP_UPLOAD_STORE_PASSWORD') ?: findProperty('android.injected.signing.store.password') ?: System.getenv('ANDROID_RELEASE_STORE_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: localSigningProperties.getProperty('storePassword'),
+    keyAlias: findProperty('MYAPP_UPLOAD_KEY_ALIAS') ?: findProperty('android.injected.signing.key.alias') ?: System.getenv('ANDROID_RELEASE_KEY_ALIAS') ?: System.getenv('ANDROID_KEY_ALIAS') ?: localSigningProperties.getProperty('keyAlias'),
+    keyPassword: findProperty('MYAPP_UPLOAD_KEY_PASSWORD') ?: findProperty('android.injected.signing.key.password') ?: System.getenv('ANDROID_RELEASE_KEY_PASSWORD') ?: System.getenv('ANDROID_KEY_PASSWORD') ?: localSigningProperties.getProperty('keyPassword'),
+]
+def releaseSigningStoreFile = releaseSigningProperties.storeFile
+    ? new File(releaseSigningProperties.storeFile.toString())
+    : null
+if (releaseSigningStoreFile && !releaseSigningStoreFile.isAbsolute()) {
+    releaseSigningStoreFile = rootProject.file(releaseSigningProperties.storeFile)
+}
+def releaseSigningConfigured = releaseSigningProperties.values().every {
+    it != null && !it.toString().trim().isEmpty()
+} && releaseSigningStoreFile?.isFile()
+
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
  *
@@ -92,15 +113,23 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (releaseSigningConfigured) {
+            release {
+                storeFile releaseSigningStoreFile
+                storePassword releaseSigningProperties.storePassword
+                keyAlias releaseSigningProperties.keyAlias
+                keyPassword releaseSigningProperties.keyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Uses release keystore from keystore.properties / env vars when configured,
+            // falling back to debug keystore for unconfigured CI PR builds.
+            signingConfig releaseSigningConfigured ? signingConfigs.release : signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }

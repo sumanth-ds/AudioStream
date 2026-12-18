@@ -85,8 +85,8 @@ class FloatingBubbleService : Service() {
     private fun pillDimensions(): Pair<Int, Int> {
         val density = resources.displayMetrics.density
         val recording = AudioStreamState.isRecording
-        val w = ((if (recording) 196 else 86) * density).toInt()
-        val h = ((if (recording) 48 else 42) * density).toInt()
+        val w = ((if (recording) 196 else 46) * density).toInt()
+        val h = ((if (recording) 48 else 46) * density).toInt()
         return w to h
     }
 
@@ -255,16 +255,6 @@ class FloatingBubbleService : Service() {
             textSize = 13f * density
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        private val micStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(235, 241, 243, 244)
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * density
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val micFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(235, 241, 243, 244)
-            style = Paint.Style.FILL
-        }
         private val stopBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(46, 248, 113, 113)
             style = Paint.Style.FILL
@@ -318,9 +308,9 @@ class FloatingBubbleService : Service() {
             }
             canvas.drawRoundRect(rect, radius, radius, borderPaint)
 
-            // Left glowing orb badge
-            val orbR = h * 0.28f
-            val orbCx = h * 0.48f
+            // Glowing orb badge (centered in standby, left-aligned when recording)
+            val orbR = if (recording) h * 0.28f else h * 0.34f
+            val orbCx = if (recording) h * 0.48f else w / 2f
             val orbCy = h / 2f
             orbPaint.shader = LinearGradient(
                 orbCx - orbR,
@@ -374,7 +364,7 @@ class FloatingBubbleService : Service() {
                 pulseHandler.removeCallbacks(pulseRunnable)
                 pulseHandler.postDelayed(pulseRunnable, 45L)
             } else {
-                // Compact standby waveform + "Flow" label
+                // Compact standby waveform centered inside orb (no mic icon)
                 val barCount = 3
                 val barW = 2.2f * density
                 val barGap = 1.8f * density
@@ -395,42 +385,6 @@ class FloatingBubbleService : Service() {
                         barPaint
                     )
                 }
-
-                // Mic icon on the right (replaces "Flow" text)
-                val micCx = w - h * 0.48f
-                val capW = 3.2f * density
-                val capH = 5.5f * density
-                canvas.drawRoundRect(
-                    micCx - capW,
-                    orbCy - capH - 1.5f * density,
-                    micCx + capW,
-                    orbCy + 1.5f * density,
-                    capW,
-                    capW,
-                    micFillPaint
-                )
-                val arcR = 5.5f * density
-                rect.set(
-                    micCx - arcR,
-                    orbCy - arcR + 0.5f * density,
-                    micCx + arcR,
-                    orbCy + arcR + 0.5f * density
-                )
-                canvas.drawArc(rect, 0f, 180f, false, micStrokePaint)
-                canvas.drawLine(
-                    micCx,
-                    orbCy + arcR + 0.5f * density,
-                    micCx,
-                    orbCy + arcR + 3.5f * density,
-                    micStrokePaint
-                )
-                canvas.drawLine(
-                    micCx - 3.2f * density,
-                    orbCy + arcR + 3.5f * density,
-                    micCx + 3.2f * density,
-                    orbCy + arcR + 3.5f * density,
-                    micStrokePaint
-                )
             }
         }
     }

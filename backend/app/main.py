@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.grammar.router import router as grammar_router
 from app.realtime_proxy import proxy_realtime_session
 
 load_dotenv()
@@ -31,6 +32,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(grammar_router)
 
 
 @app.get("/health")

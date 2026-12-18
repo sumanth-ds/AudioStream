@@ -1,0 +1,9 @@
+# Custom domain terms for AudioStream / Whisper STT
+audiostream
+whisper
+fastapi
+websocket
+pcm16
+languagetool
+nia
+transcribe
