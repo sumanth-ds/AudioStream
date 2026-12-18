@@ -19,6 +19,7 @@ import com.audiostreammobile.audio.RealtimeAudioService
 import com.audiostreammobile.overlay.FloatingBubbleService
 import com.audiostreammobile.stt.OfflineModelManager
 import com.audiostreammobile.stt.OfflineModelType
+import com.audiostreammobile.update.ApkUpdater
 import com.facebook.react.bridge.Arguments
 import kotlin.concurrent.thread
 import com.facebook.react.bridge.Promise
@@ -272,6 +273,84 @@ class AudioStreamModule(private val reactCtx: ReactApplicationContext) :
     fun deleteOfflineModel(modelId: String, promise: Promise) {
         val ok = OfflineModelManager.deleteModel(reactCtx, modelId)
         promise.resolve(ok)
+    }
+
+    @ReactMethod
+    fun getAppVersion(promise: Promise) {
+        try {
+            promise.resolve(ApkUpdater.getAppVersion(reactCtx))
+        } catch (t: Throwable) {
+            promise.reject("VERSION_ERROR", t.message ?: "Failed to read app version", t)
+        }
+    }
+
+    @ReactMethod
+    fun enqueueApkDownload(
+        url: String,
+        fileName: String,
+        title: String,
+        description: String,
+        promise: Promise
+    ) {
+        try {
+            val id = ApkUpdater.enqueue(reactCtx, url, fileName, title, description)
+            promise.resolve(id.toDouble())
+        } catch (t: Throwable) {
+            promise.reject("APK_ENQUEUE_ERROR", t.message ?: "Failed to enqueue APK download", t)
+        }
+    }
+
+    @ReactMethod
+    fun queryApkDownload(downloadId: Double, promise: Promise) {
+        try {
+            promise.resolve(ApkUpdater.query(reactCtx, downloadId.toLong()))
+        } catch (t: Throwable) {
+            promise.reject("APK_QUERY_ERROR", t.message ?: "Failed to query APK download", t)
+        }
+    }
+
+    @ReactMethod
+    fun cancelApkDownload(downloadId: Double, promise: Promise) {
+        try {
+            promise.resolve(ApkUpdater.cancel(reactCtx, downloadId.toLong()))
+        } catch (t: Throwable) {
+            promise.reject("APK_CANCEL_ERROR", t.message ?: "Failed to cancel APK download", t)
+        }
+    }
+
+    @ReactMethod
+    fun installDownloadedApk(downloadId: Double, promise: Promise) {
+        try {
+            promise.resolve(ApkUpdater.install(reactCtx, downloadId.toLong()))
+        } catch (t: Throwable) {
+            promise.reject("APK_INSTALL_ERROR", t.message ?: "Failed to launch APK installer", t)
+        }
+    }
+
+    @ReactMethod
+    fun canInstallPackages(promise: Promise) {
+        promise.resolve(ApkUpdater.canInstallPackages(reactCtx))
+    }
+
+    @ReactMethod
+    fun openInstallPermissionSettings(promise: Promise) {
+        try {
+            ApkUpdater.openInstallPermissionSettings(reactCtx)
+            promise.resolve(true)
+        } catch (t: Throwable) {
+            promise.reject("INSTALL_PERM_ERROR", t.message ?: "Failed to open install settings", t)
+        }
+    }
+
+    @ReactMethod
+    fun saveApkUpdateJob(json: String?, promise: Promise) {
+        ApkUpdater.saveJobJson(reactCtx, json)
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun loadApkUpdateJob(promise: Promise) {
+        promise.resolve(ApkUpdater.loadJobJson(reactCtx))
     }
 
     @ReactMethod

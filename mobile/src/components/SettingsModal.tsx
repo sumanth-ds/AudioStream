@@ -20,6 +20,14 @@ import {
 } from "../native/AudioStreamBridge";
 import { COLORS } from "../theme";
 import { inspectJwt } from "../utils/jwt";
+import { ApkDownloadManager } from "../updates/ApkDownloadManager";
+import {
+  fetchLatestRelease,
+  getCurrentAppVersion,
+  UpdateCheckError,
+} from "../updates/ReleaseUpdateService";
+import { formatBytes, formatSpeed, isNewerVersion } from "../updates/releaseUtils";
+import type { ApkDownloadJob, LatestRelease } from "../updates/types";
 
 interface SettingsModalProps {
   visible: boolean;
@@ -154,6 +162,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const jwtInfo = useMemo(() => inspectJwt(token), [token]);
   const isBusy = status === "connecting" || status === "connected";
+
+  const [currentVersion, setCurrentVersion] = useState("1.0");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [latestRelease, setLatestRelease] = useState<LatestRelease | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [updateChecked, setUpdateChecked] = useState(false);
+  const [downloadJob, setDownloadJob] = useState<ApkDownloadJob | null>(
+    () => ApkDownloadManager.getJob()
+  );
+
+  useEffect(() => {
+    void getCurrentAppVersion().then(setCurrentVersion);
+    void ApkDownloadManager.hydrate();
+    return ApkDownloadManager.subscribe(setDownloadJob);
+  }, []);
+
+  const hasNewerUpdate = Boolean(
+    latestRelease && isNewerVersion(latestRelease.version, currentVersion)
+  );
+
+  const handleCheckUpdates = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const release = await fetchLatestRelease(true);
+      setLatestRelease(release);
+      setUpdateChecked(true);
+    } catch (err) {
+      setUpdateError(
+        err instanceof UpdateCheckError
+          ? err.message
+          : "Could not check for updates."
+      );
+      setUpdateChecked(true);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleStartApkUpdate = async () => {
+    if (!latestRelease) return;
+    setUpdateError(null);
+    try {
+      await ApkDownloadManager.start({
+        version: latestRelease.version,
+        apkName: latestRelease.apkName,
+        downloadUrl: latestRelease.downloadUrl,
+        sizeBytes: latestRelease.sizeBytes,
+      });
+    } catch (err) {
+      setUpdateError(
+        err instanceof Error ? err.message : "Failed to start APK download."
+      );
+    }
+  };
 
   const selectedModeLabel =
     SESSION_MODES.find((m) => m.value === mode)?.label ?? mode;
@@ -729,6 +793,142 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </Text>
                 </Pressable>
               </View>
+            </View>
+
+            {/* Card 5: App Updates (GitHub Releases) */}
+            <View style={styles.cardView}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.cardTitle}>App Updates</Text>
+                <View style={[styles.badgePill, styles.badgePillOk]}>
+                  <Text style={[styles.badgePillText, styles.jwtTextOk]}>
+                    v{currentVersion}
+                  </Text>
+                </View>
+              </View>
+
+              {downloadJob &&
+              (downloadJob.status === "downloading" ||
+                downloadJob.status === "pending" ||
+                downloadJob.status === "paused") ? (
+                <View style={styles.progressBox}>
+                  <View style={styles.progressHeader}>
+                    <Text style={styles.progressText}>
+                      Downloading v{downloadJob.version}{" "}
+                      {downloadJob.speedBytesPerSecond > 0
+                        ? `· ${formatSpeed(downloadJob.speedBytesPerSecond)}`
+                        : ""}
+                    </Text>
+                    <Text style={styles.progressText}>
+                      {downloadJob.totalBytes > 0
+                        ? `${Math.min(
+                            100,
+                            Math.round(
+                              (downloadJob.bytesDownloaded / downloadJob.totalBytes) *
+                                100
+                            )
+                          )}%`
+                        : formatBytes(downloadJob.bytesDownloaded)}
+                    </Text>
+                  </View>
+                  <View style={styles.progressTrack}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${
+                            downloadJob.totalBytes > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    (downloadJob.bytesDownloaded /
+                                      downloadJob.totalBytes) *
+                                      100
+                                  )
+                                )
+                              : 15
+                          }%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <View style={styles.actionRow}>
+                    <Pressable
+                      style={[styles.btn, styles.btnDanger]}
+                      onPress={() => void ApkDownloadManager.cancel()}
+                    >
+                      <Text style={styles.btnText}>Cancel Download</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : downloadJob?.status === "completed" ? (
+                <View style={styles.actionRow}>
+                  <Pressable
+                    style={[styles.btn, styles.btnPrimary]}
+                    onPress={() => void ApkDownloadManager.install()}
+                  >
+                    <Text style={styles.btnText}>
+                      {downloadJob.needsInstallPermission
+                        ? "Allow Install Permission"
+                        : `Install v${downloadJob.version}`}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.btn, styles.btnSecondary]}
+                    onPress={() => void ApkDownloadManager.cancel()}
+                  >
+                    <Text style={styles.btnText}>Dismiss</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <>
+                  {hasNewerUpdate && latestRelease ? (
+                    <Text style={styles.helperText}>
+                      Update available: v{latestRelease.version} (
+                      {formatBytes(latestRelease.sizeBytes)})
+                    </Text>
+                  ) : updateChecked && !updateError ? (
+                    <Text style={styles.helperText}>
+                      You are on the latest available version.
+                    </Text>
+                  ) : (
+                    <Text style={styles.helperText}>
+                      Downloads signed release APKs directly from GitHub Releases.
+                    </Text>
+                  )}
+
+                  {(updateError || downloadJob?.error) && (
+                    <View style={styles.errorBanner}>
+                      <Text style={styles.errorText}>
+                        {updateError ?? downloadJob?.error}
+                      </Text>
+                    </View>
+                  )}
+
+                  <View style={styles.actionRow}>
+                    <Pressable
+                      style={[
+                        styles.btn,
+                        styles.btnSecondary,
+                        checkingUpdate && styles.btnDisabled,
+                      ]}
+                      onPress={() => void handleCheckUpdates()}
+                      disabled={checkingUpdate}
+                    >
+                      <Text style={styles.btnText}>
+                        {checkingUpdate ? "Checking..." : "Check for Updates"}
+                      </Text>
+                    </Pressable>
+                    {hasNewerUpdate && latestRelease && (
+                      <Pressable
+                        style={[styles.btn, styles.btnPrimary]}
+                        onPress={() => void handleStartApkUpdate()}
+                      >
+                        <Text style={styles.btnText}>Download &amp; Install</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </>
+              )}
             </View>
           </ScrollView>
         </View>

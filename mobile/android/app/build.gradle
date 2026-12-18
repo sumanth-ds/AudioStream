@@ -103,8 +103,8 @@ android {
         applicationId "com.audiostreammobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode (findProperty('VERSION_CODE') ? findProperty('VERSION_CODE').toString().toInteger() : 1)
+        versionName (findProperty('VERSION_NAME') ? findProperty('VERSION_NAME').toString() : "1.0")
     }
     signingConfigs {
         debug {

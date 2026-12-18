@@ -72,6 +72,28 @@ interface NativeAudioStreamInterface {
   getOfflineModels(): Promise<OfflineModelInfo[]>;
   downloadOfflineModel(modelId: string): Promise<boolean>;
   deleteOfflineModel(modelId: string): Promise<boolean>;
+  getAppVersion(): Promise<{ versionName: string; versionCode: number }>;
+  enqueueApkDownload(
+    url: string,
+    fileName: string,
+    title: string,
+    description: string
+  ): Promise<number>;
+  queryApkDownload(downloadId: number): Promise<{
+    downloadId: number;
+    status: "pending" | "downloading" | "paused" | "completed" | "failed" | "unknown";
+    bytesDownloaded: number;
+    totalBytes: number;
+    reason?: string | null;
+    localUri?: string | null;
+    canInstall: boolean;
+  }>;
+  cancelApkDownload(downloadId: number): Promise<boolean>;
+  installDownloadedApk(downloadId: number): Promise<string>;
+  canInstallPackages(): Promise<boolean>;
+  openInstallPermissionSettings(): Promise<boolean>;
+  saveApkUpdateJob(json: string | null): Promise<boolean>;
+  loadApkUpdateJob(): Promise<string | null>;
 }
 
 const NativeBridge = NativeModules.AudioStreamNative as
@@ -167,5 +189,66 @@ export const AudioStreamBridge = {
   async deleteOfflineModel(modelId: string): Promise<boolean> {
     if (!NativeBridge) return false;
     return NativeBridge.deleteOfflineModel(modelId);
+  },
+  async getAppVersion(): Promise<{ versionName: string; versionCode: number }> {
+    if (!NativeBridge?.getAppVersion) {
+      return { versionName: "1.0", versionCode: 1 };
+    }
+    return NativeBridge.getAppVersion();
+  },
+  async enqueueApkDownload(
+    url: string,
+    fileName: string,
+    title: string,
+    description: string
+  ): Promise<number> {
+    if (!NativeBridge?.enqueueApkDownload) {
+      throw new Error("Native APK updater is unavailable");
+    }
+    return NativeBridge.enqueueApkDownload(url, fileName, title, description);
+  },
+  async queryApkDownload(downloadId: number): Promise<{
+    downloadId: number;
+    status: "pending" | "downloading" | "paused" | "completed" | "failed" | "unknown";
+    bytesDownloaded: number;
+    totalBytes: number;
+    reason?: string | null;
+    localUri?: string | null;
+    canInstall: boolean;
+  }> {
+    if (!NativeBridge?.queryApkDownload) {
+      return {
+        downloadId,
+        status: "unknown",
+        bytesDownloaded: 0,
+        totalBytes: 0,
+        canInstall: false,
+      };
+    }
+    return NativeBridge.queryApkDownload(downloadId);
+  },
+  async cancelApkDownload(downloadId: number): Promise<boolean> {
+    if (!NativeBridge?.cancelApkDownload) return false;
+    return NativeBridge.cancelApkDownload(downloadId);
+  },
+  async installDownloadedApk(downloadId: number): Promise<string> {
+    if (!NativeBridge?.installDownloadedApk) return "unsupported";
+    return NativeBridge.installDownloadedApk(downloadId);
+  },
+  async canInstallPackages(): Promise<boolean> {
+    if (!NativeBridge?.canInstallPackages) return false;
+    return NativeBridge.canInstallPackages();
+  },
+  async openInstallPermissionSettings(): Promise<boolean> {
+    if (!NativeBridge?.openInstallPermissionSettings) return false;
+    return NativeBridge.openInstallPermissionSettings();
+  },
+  async saveApkUpdateJob(json: string | null): Promise<void> {
+    if (!NativeBridge?.saveApkUpdateJob) return;
+    await NativeBridge.saveApkUpdateJob(json);
+  },
+  async loadApkUpdateJob(): Promise<string | null> {
+    if (!NativeBridge?.loadApkUpdateJob) return null;
+    return NativeBridge.loadApkUpdateJob();
   },
 };
