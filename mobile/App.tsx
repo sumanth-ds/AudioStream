@@ -51,6 +51,7 @@ function AudioStreamApp() {
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [downloadStatusText, setDownloadStatusText] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [activeLangCode, setActiveLangCode] = useState("EN");
 
   const [status, setStatus] = useState<ConnectionStatus>("disconnected");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -185,6 +186,10 @@ function AudioStreamApp() {
       "AudioStreamWsEvent",
       (rawEv: unknown) => {
         const ev = rawEv as { direction: "in" | "out"; type: string };
+        if (ev.type.startsWith("language.detected:")) {
+          const code = ev.type.split(":")[1]?.trim().toUpperCase();
+          if (code) setActiveLangCode(code);
+        }
         const ts = new Date().toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
@@ -428,6 +433,15 @@ function AudioStreamApp() {
         >
           <Text style={styles.btnText}>{isMuted ? "Unmute" : "Mute"}</Text>
         </Pressable>
+
+        {sttEngine === "offline" && status === "connected" && (
+          <Pressable
+            style={[styles.settingsBtn, styles.settingsBtnActive]}
+            onPress={() => AudioStreamBridge.cycleOfflineLanguage()}
+          >
+            <Text style={styles.settingsBtnText}>{activeLangCode}</Text>
+          </Pressable>
+        )}
 
         <Pressable
           style={[

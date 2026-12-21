@@ -166,7 +166,6 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
           >
             <option value="gpt-4o-transcribe">gpt-4o-transcribe (Best Multilingual)</option>
             <option value="gpt-4o-mini-transcribe">gpt-4o-mini-transcribe (Fast)</option>
-            <option value="whisper-1">whisper-1</option>
           </select>
         </div>
 

@@ -8,3 +8,11 @@
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
 # Add any project specific keep options here:
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class com.audiostreammobile.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-keepattributes Signature,*Annotation*,EnclosingMethod,InnerClasses
+-dontwarn okhttp3.**
+-dontwarn okio.**

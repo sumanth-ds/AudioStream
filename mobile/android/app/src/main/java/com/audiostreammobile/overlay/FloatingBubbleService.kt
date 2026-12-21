@@ -85,7 +85,7 @@ class FloatingBubbleService : Service() {
     private fun pillDimensions(): Pair<Int, Int> {
         val density = resources.displayMetrics.density
         val recording = AudioStreamState.isRecording
-        val w = ((if (recording) 196 else 46) * density).toInt()
+        val w = ((if (recording) 232 else 46) * density).toInt()
         val h = ((if (recording) 48 else 46) * density).toInt()
         return w to h
     }
@@ -214,7 +214,15 @@ class FloatingBubbleService : Service() {
                 MotionEvent.ACTION_UP -> {
                     view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
                     if (!moved) {
-                        RealtimeAudioService.toggleRecording(this)
+                        val density = resources.displayMetrics.density
+                        val hasLangChip = AudioStreamState.isRecording && AudioStreamState.activeLangCode.isNotBlank()
+                        val chipLeft = params.width - 96f * density
+                        val chipRight = params.width - 42f * density
+                        if (hasLangChip && event.x in chipLeft..chipRight) {
+                            RealtimeAudioService.cycleLanguage(this)
+                        } else {
+                            RealtimeAudioService.toggleRecording(this)
+                        }
                     } else {
                         val margin = (12 * resources.displayMetrics.density).toInt()
                         params.x = params.x.coerceIn(margin, (screenWidth - params.width - margin).coerceAtLeast(margin))
@@ -254,6 +262,16 @@ class FloatingBubbleService : Service() {
             color = Color.argb(245, 241, 243, 244)
             textSize = 13f * density
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        private val langBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(180, 79, 70, 229)
+            style = Paint.Style.FILL
+        }
+        private val langTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 11f * density
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
         }
         private val stopBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(46, 248, 113, 113)
@@ -345,6 +363,22 @@ class FloatingBubbleService : Service() {
                 val textY = orbCy - (fm.ascent + fm.descent) / 2f
                 textPaint.color = Color.argb(245, 241, 243, 244)
                 canvas.drawText("Listening", labelX, textY, textPaint)
+
+                // 1-Tap Language chip (cycles downloaded offline languages, e.g. EN <-> TE)
+                val langCode = AudioStreamState.activeLangCode
+                if (langCode.isNotBlank()) {
+                    val chipW = 38f * density
+                    val chipH = 26f * density
+                    val chipRight = w - h * 0.88f
+                    val chipLeft = chipRight - chipW
+                    val chipTop = orbCy - chipH / 2f
+                    val chipBottom = orbCy + chipH / 2f
+                    rect.set(chipLeft, chipTop, chipRight, chipBottom)
+                    canvas.drawRoundRect(rect, chipH / 2f, chipH / 2f, langBgPaint)
+                    val lfm = langTextPaint.fontMetrics
+                    val langY = orbCy - (lfm.ascent + lfm.descent) / 2f
+                    canvas.drawText(langCode.take(2).uppercase(), (chipLeft + chipRight) / 2f, langY, langTextPaint)
+                }
 
                 // Right Stop button pill
                 val stopR = h * 0.28f

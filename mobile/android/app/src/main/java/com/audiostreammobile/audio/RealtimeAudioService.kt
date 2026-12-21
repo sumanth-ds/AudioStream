@@ -22,6 +22,7 @@ import com.audiostreammobile.DictationConfig
 import com.audiostreammobile.accessibility.FlowAccessibilityService
 import com.audiostreammobile.bridge.AudioStreamModule
 import com.audiostreammobile.overlay.FloatingBubbleService
+import com.audiostreammobile.stt.OfflineModelManager
 import com.audiostreammobile.stt.OfflineSherpaEngine
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -43,6 +44,9 @@ class RealtimeAudioService : Service() {
         private const val ACTION_START = "com.audiostreammobile.audio.START"
         private const val ACTION_STOP = "com.audiostreammobile.audio.STOP"
         private const val ACTION_TOGGLE_MIC = "com.audiostreammobile.audio.TOGGLE_MIC"
+        private const val ACTION_CYCLE_LANG = "com.audiostreammobile.audio.CYCLE_LANG"
+        private const val ACTION_SWITCH_LANG = "com.audiostreammobile.audio.SWITCH_LANG"
+        private const val EXTRA_LANG = "lang"
         private const val SAMPLE_RATE = 24000
 
         fun start(context: Context) {
@@ -72,6 +76,21 @@ class RealtimeAudioService : Service() {
             } else {
                 context.startService(intent)
             }
+        }
+
+        fun cycleLanguage(context: Context) {
+            val intent = Intent(context, RealtimeAudioService::class.java).apply {
+                action = ACTION_CYCLE_LANG
+            }
+            context.startService(intent)
+        }
+
+        fun switchLanguage(context: Context, langCode: String) {
+            val intent = Intent(context, RealtimeAudioService::class.java).apply {
+                action = ACTION_SWITCH_LANG
+                putExtra(EXTRA_LANG, langCode)
+            }
+            context.startService(intent)
         }
     }
 
@@ -109,8 +128,37 @@ class RealtimeAudioService : Service() {
                     resumeMic()
                 }
             }
+            ACTION_CYCLE_LANG -> handleCycleLanguage()
+            ACTION_SWITCH_LANG -> {
+                val lang = intent.getStringExtra(EXTRA_LANG) ?: ""
+                handleSwitchLanguage(lang)
+            }
         }
         return START_NOT_STICKY
+    }
+
+    private fun handleCycleLanguage() {
+        val targets = OfflineModelManager.getDownloadedAutoTargets(this)
+        if (targets.size < 2) return
+        val keys = targets.keys.toList()
+        val current = (offlineEngine?.getActiveLanguage() ?: AudioStreamState.activeLangCode).lowercase()
+        val idx = keys.indexOf(current)
+        val nextLang = keys[(idx + 1) % keys.size]
+        handleSwitchLanguage(nextLang)
+    }
+
+    private fun handleSwitchLanguage(langCode: String) {
+        val targets = OfflineModelManager.getDownloadedAutoTargets(this)
+        val spec = targets[langCode.lowercase()] ?: return
+        val lang = spec.language.lowercase()
+        AudioStreamState.activeLangCode = lang.uppercase()
+        val currentCfg = AudioStreamState.loadConfig(this)
+        if (currentCfg.offlineModelId != "auto-indic-lid") {
+            AudioStreamState.saveConfig(this, currentCfg.copy(offlineModelId = spec.id))
+        }
+        offlineEngine?.switchToLanguage(lang)
+        AudioStreamModule.emitWsEvent("in", "language.detected:${lang.uppercase()}")
+        FloatingBubbleService.refreshState(this)
     }
 
     override fun onDestroy() {
@@ -205,6 +253,16 @@ class RealtimeAudioService : Service() {
             onError = { msg ->
                 AudioStreamModule.emitStatus("error", msg)
                 stopSession()
+            },
+            onLanguageDetected = { lang ->
+                val upper = lang.uppercase()
+                AudioStreamState.activeLangCode = upper
+                AudioStreamModule.emitWsEvent("in", "language.detected:$upper")
+                FloatingBubbleService.refreshState(this)
+                if (offlineEngine != null) {
+                    val mgr = getSystemService(NotificationManager::class.java)
+                    mgr.notify(NOTIFICATION_ID, buildNotification("Offline STT (${upper})"))
+                }
             },
         )
         offlineEngine = engine

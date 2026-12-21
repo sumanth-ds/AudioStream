@@ -75,7 +75,6 @@ const SESSION_MODES: { value: SessionMode; label: string }[] = [
 const TRANSCRIPTION_MODELS = [
   { value: "gpt-4o-transcribe", label: "gpt-4o-transcribe (Best Multilingual)" },
   { value: "gpt-4o-mini-transcribe", label: "gpt-4o-mini-transcribe (Fast)" },
-  { value: "whisper-1", label: "whisper-1" },
 ];
 
 const SPOKEN_LANGUAGES = [
@@ -344,7 +343,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </View>
               <Text style={styles.helperText}>
                 {sttEngine === "offline"
-                  ? "Runs IndicConformer / Whisper INT8 locally at 16 kHz with VAD endpointing."
+                  ? "Runs IndicConformer / NeMo INT8 100% locally on your phone at 16 kHz."
                   : "Streams 24 kHz audio to OpenAI Realtime API."}
               </Text>
             </View>
@@ -538,6 +537,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </View>
                   </View>
                 </View>
+
+                <Text style={styles.helperText}>
+                  All models download directly to your phone and run 100% offline — no server needed.
+                </Text>
               </View>
             ) : (
               /* Card 2 (Online): Connection & Auth */

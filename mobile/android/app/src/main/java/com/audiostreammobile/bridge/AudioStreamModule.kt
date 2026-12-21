@@ -130,9 +130,9 @@ class AudioStreamModule(private val reactCtx: ReactApplicationContext) :
             inputLanguage = configMap.getString("inputLanguage") ?: "auto",
             targetLanguage = configMap.getString("targetLanguage") ?: "English",
             sttEngine = if (configMap.hasKey("sttEngine")) configMap.getString("sttEngine") ?: "online" else "online",
-            offlineModelId = if (configMap.hasKey("offlineModelId")) configMap.getString("offlineModelId") ?: "en" else "en",
+            offlineModelId = if (configMap.hasKey("offlineModelId")) configMap.getString("offlineModelId") ?: "parakeet-en" else "parakeet-en",
             offlineThreads = if (configMap.hasKey("offlineThreads")) configMap.getInt("offlineThreads") else 4,
-            offlineVadSilenceMs = if (configMap.hasKey("offlineVadSilenceMs")) configMap.getInt("offlineVadSilenceMs") else 450,
+            offlineVadSilenceMs = if (configMap.hasKey("offlineVadSilenceMs")) configMap.getInt("offlineVadSilenceMs") else 500,
         )
         AudioStreamState.saveConfig(reactCtx, config)
     }
@@ -230,6 +230,16 @@ class AudioStreamModule(private val reactCtx: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun cycleOfflineLanguage() {
+        RealtimeAudioService.cycleLanguage(reactCtx)
+    }
+
+    @ReactMethod
+    fun switchOfflineLanguage(langCode: String) {
+        RealtimeAudioService.switchLanguage(reactCtx, langCode)
+    }
+
+    @ReactMethod
     fun copyToClipboard(text: String) {
         val cm = reactCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("AudioStream Transcript", text))
@@ -245,7 +255,14 @@ class AudioStreamModule(private val reactCtx: ReactApplicationContext) :
                 putString("id", spec.id)
                 putString("name", spec.name)
                 putString("language", spec.language)
-                putString("type", if (spec.type == OfflineModelType.WHISPER) "whisper" else "nemo_ctc")
+                putString(
+                    "type",
+                    when (spec.type) {
+                        OfflineModelType.AUTO_LID -> "auto_lid"
+                        OfflineModelType.NEMO_TRANSDUCER -> "nemo_transducer"
+                        OfflineModelType.NEMO_CTC -> "nemo_ctc"
+                    }
+                )
                 putInt("approxSizeMb", spec.approxSizeMb)
                 putBoolean("isDownloaded", downloaded)
                 putDouble("downloadedSizeMb", sizeMb)

@@ -17,7 +17,7 @@ export interface OfflineModelInfo {
   id: string;
   name: string;
   language: string;
-  type: "nemo_ctc" | "whisper";
+  type: "nemo_ctc" | "nemo_transducer" | "auto_lid";
   approxSizeMb: number;
   isDownloaded: boolean;
   downloadedSizeMb: number;
@@ -68,6 +68,8 @@ interface NativeAudioStreamInterface {
   startDictation(): void;
   stopDictation(): void;
   setMuted(muted: boolean): void;
+  cycleOfflineLanguage(): void;
+  switchOfflineLanguage(langCode: string): void;
   copyToClipboard(text: string): void;
   getOfflineModels(): Promise<OfflineModelInfo[]>;
   downloadOfflineModel(modelId: string): Promise<boolean>;
@@ -136,9 +138,9 @@ export const AudioStreamBridge = {
         inputLanguage: "auto",
         targetLanguage: "English",
         sttEngine: "online",
-        offlineModelId: "en",
+        offlineModelId: "parakeet-en",
         offlineThreads: 4,
-        offlineVadSilenceMs: 300,
+        offlineVadSilenceMs: 500,
       };
     }
     return NativeBridge.loadConfig();
@@ -174,6 +176,12 @@ export const AudioStreamBridge = {
   },
   setMuted(muted: boolean) {
     NativeBridge?.setMuted(muted);
+  },
+  cycleOfflineLanguage() {
+    NativeBridge?.cycleOfflineLanguage();
+  },
+  switchOfflineLanguage(langCode: string) {
+    NativeBridge?.switchOfflineLanguage(langCode);
   },
   copyToClipboard(text: string) {
     NativeBridge?.copyToClipboard(text);

@@ -13,7 +13,7 @@ private const val DEFAULT_HF_BASE_URL =
 enum class OfflineModelType {
     NEMO_CTC,
     NEMO_TRANSDUCER,
-    WHISPER,
+    AUTO_LID,
 }
 
 data class OfflineModelFileSpec(
@@ -54,28 +54,20 @@ object OfflineModelManager {
         ),
     )
 
-    private fun whisperMultilingualSpec(
-        variantId: String,
-        variantLabel: String,
-        folder: String,
-        approxSizeMb: Int,
-        langCode: String,
-        langLabel: String,
-    ): OfflineModelSpec = OfflineModelSpec(
-        id = "$variantId-${langCode.ifBlank { "auto" }}",
-        name = "$langLabel ($variantLabel)",
-        language = langCode,
-        type = OfflineModelType.WHISPER,
-        approxSizeMb = approxSizeMb,
-        storageId = folder,
-        files = listOf(
-            OfflineModelFileSpec("$folder/encoder.int8.onnx", "encoder.int8.onnx"),
-            OfflineModelFileSpec("$folder/decoder.int8.onnx", "decoder.int8.onnx"),
-            OfflineModelFileSpec("$folder/tokens.txt", "tokens.txt"),
-        ),
-    )
-
     val catalog: List<OfflineModelSpec> = listOf(
+        // Automatic on-device Language ID + dynamic IndicConformer/English router
+        OfflineModelSpec(
+            id = "auto-indic-lid",
+            name = "Auto-Detect Indic/EN (LID · CPU Light)",
+            language = "auto",
+            type = OfflineModelType.AUTO_LID,
+            approxSizeMb = 98,
+            baseUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main",
+            files = listOf(
+                OfflineModelFileSpec("tiny-encoder.int8.onnx", "tiny-encoder.int8.onnx"),
+                OfflineModelFileSpec("tiny-decoder.int8.onnx", "tiny-decoder.int8.onnx"),
+            ),
+        ),
         // IndicConformer models on top
         indicSpec("hi", "Hindi"),
         indicSpec("bn", "Bengali"),
@@ -99,18 +91,7 @@ object OfflineModelManager {
         indicSpec("mni", "Manipuri"),
         indicSpec("sat", "Santali"),
         indicSpec("sd", "Sindhi"),
-        // Best English Models (Fast + High Accuracy, English-only output)
-        OfflineModelSpec(
-            id = "en",
-            name = "English (NeMo FastConformer · Fast)",
-            language = "en",
-            type = OfflineModelType.NEMO_CTC,
-            approxSizeMb = 170,
-            files = listOf(
-                OfflineModelFileSpec("en/model.int8.onnx", "model.int8.onnx"),
-                OfflineModelFileSpec("en/tokens.txt", "tokens.txt"),
-            ),
-        ),
+        // Best English Model (High Accuracy, punctuation & capitalization)
         OfflineModelSpec(
             id = "parakeet-en",
             name = "English (Parakeet TDT 0.6B · Best)",
@@ -125,46 +106,34 @@ object OfflineModelManager {
                 OfflineModelFileSpec("tokens.txt", "tokens.txt"),
             ),
         ),
-        // Highest-accuracy Whisper Large-V3 Turbo (~990 MB shared download)
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "", "Auto-Detect Indian/Global"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "hi", "Hindi"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "en", "English"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "ta", "Tamil"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "te", "Telugu"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "kn", "Kannada"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "ml", "Malayalam"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "bn", "Bengali"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "mr", "Marathi"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "gu", "Gujarati"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "pa", "Punjabi"),
-        whisperMultilingualSpec("whisper-apex", "Whisper Turbo", "whisper-multilingual-apex", 990, "ur", "Urdu"),
-        OfflineModelSpec(
-            id = "hi-hinglish-swift",
-            name = "Hinglish Swift (Whisper)",
-            language = "hi",
-            type = OfflineModelType.WHISPER,
-            approxSizeMb = 150,
-            files = listOf(
-                OfflineModelFileSpec("hi-hinglish-swift/encoder.int8.onnx", "encoder.int8.onnx"),
-                OfflineModelFileSpec("hi-hinglish-swift/decoder.int8.onnx", "decoder.int8.onnx"),
-                OfflineModelFileSpec("hi-hinglish-swift/tokens.txt", "tokens.txt"),
-            ),
-        ),
-        OfflineModelSpec(
-            id = "hi-hinglish-apex",
-            name = "Hinglish Apex (Whisper)",
-            language = "hi",
-            type = OfflineModelType.WHISPER,
-            approxSizeMb = 1000,
-            files = listOf(
-                OfflineModelFileSpec("hi-hinglish-apex/encoder.int8.onnx", "encoder.int8.onnx"),
-                OfflineModelFileSpec("hi-hinglish-apex/decoder.int8.onnx", "decoder.int8.onnx"),
-                OfflineModelFileSpec("hi-hinglish-apex/tokens.txt", "tokens.txt"),
-            ),
-        ),
     )
 
     fun findSpec(modelId: String): OfflineModelSpec? = catalog.find { it.id == modelId }
+
+    /**
+     * Returns downloaded single-language offline models keyed by ISO-639-1 code
+     * for automatic LID routing. Prefers fast CPU NEMO_CTC (IndicConformer / FastConformer)
+     * over heavier transducer or Whisper variants.
+     */
+    fun getDownloadedAutoTargets(context: Context): Map<String, OfflineModelSpec> {
+        val chosen = linkedMapOf<String, OfflineModelSpec>()
+        val priority = mapOf(
+            OfflineModelType.NEMO_CTC to 0,
+            OfflineModelType.NEMO_TRANSDUCER to 1,
+            OfflineModelType.AUTO_LID to 99,
+        )
+        for (spec in catalog) {
+            if (spec.type == OfflineModelType.AUTO_LID) continue
+            val lang = spec.language.lowercase().trim()
+            if (lang.isEmpty() || lang == "auto") continue
+            if (!isModelDownloaded(context, spec.id)) continue
+            val existing = chosen[lang]
+            if (existing == null || (priority[spec.type] ?: 99) < (priority[existing.type] ?: 99)) {
+                chosen[lang] = spec
+            }
+        }
+        return chosen
+    }
 
     fun getModelDir(context: Context, modelId: String): File {
         val folder = findSpec(modelId)?.storageId ?: modelId

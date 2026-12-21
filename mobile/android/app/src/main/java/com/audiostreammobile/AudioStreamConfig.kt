@@ -10,9 +10,9 @@ data class DictationConfig(
     val inputLanguage: String = "auto",
     val targetLanguage: String = "English",
     val sttEngine: String = "online",
-    val offlineModelId: String = "en",
+    val offlineModelId: String = "parakeet-en",
     val offlineThreads: Int = 4,
-    val offlineVadSilenceMs: Int = 300,
+    val offlineVadSilenceMs: Int = 500,
 )
 
 object AudioStreamState {
@@ -27,6 +27,9 @@ object AudioStreamState {
     @Volatile
     var currentRms: Float = 0f
 
+    @Volatile
+    var activeLangCode: String = ""
+
     fun saveConfig(context: Context, config: DictationConfig) {
         val cleanedToken = config.token.trim().let {
             if (it.lowercase().startsWith("bearer ")) it.substring(7).trim() else it
@@ -39,7 +42,7 @@ object AudioStreamState {
             putString("inputLanguage", config.inputLanguage.ifBlank { "auto" })
             putString("targetLanguage", config.targetLanguage.ifBlank { "English" })
             putString("sttEngine", if (config.sttEngine == "offline") "offline" else "online")
-            putString("offlineModelId", config.offlineModelId.ifBlank { "en" })
+            putString("offlineModelId", config.offlineModelId.ifBlank { "parakeet-en" })
             putInt("offlineThreads", config.offlineThreads.coerceIn(1, 8))
             putInt("offlineVadSilenceMs", config.offlineVadSilenceMs.coerceIn(200, 1500))
             apply()
@@ -56,9 +59,9 @@ object AudioStreamState {
             inputLanguage = prefs.getString("inputLanguage", "auto") ?: "auto",
             targetLanguage = prefs.getString("targetLanguage", "English") ?: "English",
             sttEngine = prefs.getString("sttEngine", "online") ?: "online",
-            offlineModelId = prefs.getString("offlineModelId", "en") ?: "en",
+            offlineModelId = prefs.getString("offlineModelId", "parakeet-en") ?: "parakeet-en",
             offlineThreads = prefs.getInt("offlineThreads", 4).coerceIn(1, 8),
-            offlineVadSilenceMs = prefs.getInt("offlineVadSilenceMs", 300).coerceIn(200, 1500),
+            offlineVadSilenceMs = prefs.getInt("offlineVadSilenceMs", 500).coerceIn(200, 1500),
         )
     }
 }
