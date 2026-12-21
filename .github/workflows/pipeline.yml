@@ -196,36 +196,63 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         shell: bash
         run: |
-          APK_PATH="mobile/android/app/build/outputs/apk/release/app-release.apk"
+          RELEASE_DIR="mobile/android/app/build/outputs/apk/release"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools/" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          shopt -s nullglob
+          APKS=("$RELEASE_DIR"/*.apk)
+          if [ ${#APKS[@]} -eq 0 ]; then
+            echo "::error::No release APKs found in $RELEASE_DIR"
+            exit 1
+          fi
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "Signing release APK with production keystore from secrets..."
+            echo "Signing release APKs with production keystore from secrets..."
             KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
-            "$APKSIGNER" sign \
-              --ks "$KEYSTORE_FILE" \
-              --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
-              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
-              --key-pass "pass:${ANDROID_KEY_PASSWORD}" \
-              "$APK_PATH"
+            for APK_PATH in "${APKS[@]}"; do
+              echo "Signing $APK_PATH..."
+              "$APKSIGNER" sign \
+                --ks "$KEYSTORE_FILE" \
+                --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+                --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+                --key-pass "pass:${ANDROID_KEY_PASSWORD}" \
+                "$APK_PATH"
+              "$APKSIGNER" verify --verbose "$APK_PATH"
+            done
           else
             echo "Notice: ANDROID_KEYSTORE_BASE64 not set; using build.gradle signing config."
+            for APK_PATH in "${APKS[@]}"; do
+              "$APKSIGNER" verify --verbose "$APK_PATH"
+            done
           fi
-          "$APKSIGNER" verify --verbose "$APK_PATH"
 
       - name: Prepare Delivery Artifacts & Checksums
         if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release')
         shell: bash
         run: |
+          RELEASE_DIR="mobile/android/app/build/outputs/apk/release"
           DELIVERY_DIR="mobile/android/app/build/outputs/delivery"
           mkdir -p "$DELIVERY_DIR"
-          cp mobile/android/app/build/outputs/apk/release/app-release.apk "$DELIVERY_DIR/AudioStream-release.apk"
-          (cd "$DELIVERY_DIR" && sha256sum AudioStream-release.apk > SHA256SUMS.txt)
+          if [ -f "$RELEASE_DIR/app-arm64-v8a-release.apk" ]; then
+            cp "$RELEASE_DIR/app-arm64-v8a-release.apk" "$DELIVERY_DIR/AudioStream-release.apk"
+            cp "$RELEASE_DIR/app-arm64-v8a-release.apk" "$DELIVERY_DIR/AudioStream-arm64-v8a-release.apk"
+          elif [ -f "$RELEASE_DIR/app-release.apk" ]; then
+            cp "$RELEASE_DIR/app-release.apk" "$DELIVERY_DIR/AudioStream-release.apk"
+          else
+            echo "::error::Expected arm64-v8a or universal release APK not found in $RELEASE_DIR"
+            exit 1
+          fi
+          if [ -f "$RELEASE_DIR/app-armeabi-v7a-release.apk" ]; then
+            cp "$RELEASE_DIR/app-armeabi-v7a-release.apk" "$DELIVERY_DIR/AudioStream-armeabi-v7a-release.apk"
+          fi
+          (cd "$DELIVERY_DIR" && sha256sum *.apk > SHA256SUMS.txt)
           cat > "$DELIVERY_DIR/RELEASE_NOTES.md" <<EOF
           ## AudioStream Android Release (Build #${{ github.run_number }})
 
           - Commit: \`${{ github.sha }}\`
-          - SHA256: \`$(cut -d' ' -f1 "$DELIVERY_DIR/SHA256SUMS.txt")\`
+          - Checksums:
+          \`\`\`
+          $(cat "$DELIVERY_DIR/SHA256SUMS.txt")
+          \`\`\`
           EOF
 
       - name: Archive Delivery Artifacts (APK + SHA256)
@@ -234,7 +261,7 @@ jobs:
         with:
           name: AudioStream-Release-Run-${{ github.run_number }}
           path: |
-            mobile/android/app/build/outputs/delivery/AudioStream-release.apk
+            mobile/android/app/build/outputs/delivery/*.apk
             mobile/android/app/build/outputs/delivery/SHA256SUMS.txt
             mobile/android/app/build/outputs/delivery/RELEASE_NOTES.md
           if-no-files-found: error
@@ -273,6 +300,8 @@ jobs:
           body_path: mobile/android/app/build/outputs/delivery/RELEASE_NOTES.md
           files: |
             mobile/android/app/build/outputs/delivery/AudioStream-release.apk
+            mobile/android/app/build/outputs/delivery/AudioStream-arm64-v8a-release.apk
+            mobile/android/app/build/outputs/delivery/AudioStream-armeabi-v7a-release.apk
             mobile/android/app/build/outputs/delivery/SHA256SUMS.txt
           generate_release_notes: true
           draft: false
