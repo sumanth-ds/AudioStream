@@ -3,6 +3,6 @@ uvicorn[standard]>=0.57.0
 websockets>=17.4
 python-dotenv>=1.2.4
 indic-nlp-library>=0.92
-language-tool-python>=2.8.1
+language-tool-python>=4.0.0
 pytest>=8.3.0
 httpx>=0.27.0
